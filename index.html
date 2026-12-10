@@ -164,8 +164,21 @@ function announce(d) {
 const STAGE = {pick: '피킹 중', pack: '패킹 대기', ship: '출고 대기', shipped: '출고 끝', canceled: '취소된 건', none: '없는 번호'};
 function say(t, bad) { $('msg').textContent = t; $('msg').classList.toggle('bad', !!bad); }
 function appLink(extra) { return ret + '?screen=app' + (extra || ''); }
+// 웹앱 탭이 새 탭으로 이 스캐너를 열었으면(opener) 알리고 이 탭을 닫아 바로 돌아감. 아니면 웹앱 주소로 이동
+function toApp(msg) {
+  try {
+    if (window.opener && !window.opener.closed) {
+      window.opener.postMessage(msg, '*');
+      leaving = true; stop(); window.close();
+      setTimeout(() => { leaving = false; if (!document.hidden) start(); say('이 탭을 닫으면 웹앱으로 돌아갑니다.'); }, 800);   // 닫히지 않은 경우
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+function tellApp(msg) { try { if (window.opener && !window.opener.closed) window.opener.postMessage(msg, '*'); } catch (_) {} }
 function openLink(no) { return ret ? appLink('&qr=' + encodeURIComponent(no) + '&src=open') : '#'; }
-let CUR = null;          // 한 건 모드에서 보고 있는 건
+let CUR = null, leaving = false;          // 한 건 모드에서 보고 있는 건, 웹앱으로 떠나는 중
 const ROWS = [];         // 연속 모드 목록 (최근 것이 위)
 function freightBig(s) {
   const cls = s.freight === '선불' ? 'pre' : s.freight === '후불' ? 'post' : 'none';
@@ -187,7 +200,7 @@ function renderCard() {
   }
   if (d.stage === 'ship') h += '<button class="okb" data-act="close">출고 마감</button>';
   if (d.stage === 'ship' || d.stage === 'shipped') h += '<button data-act="say">🔊 다시 듣기</button>';
-  if (d.stage !== 'none') h += '<a class="btn" href="' + esc(openLink(d.pickingNo)) + '">웹앱에서 열기' + (d.stage === 'pick' ? ' (피킹 화면)' : '') + '</a>';
+  if (d.stage !== 'none') h += '<a class="btn" data-open="' + esc(d.pickingNo) + '" href="' + esc(openLink(d.pickingNo)) + '">웹앱에서 열기' + (d.stage === 'pick' ? ' (피킹 화면)' : '') + '</a>';
   h += '</div></div>';
   el.innerHTML = h; el.classList.remove('hidden');
 }
@@ -254,6 +267,8 @@ async function refreshRows() {
   ROWS.splice(0, ROWS.length, ...fresh); renderList();
 }
 $('panel').addEventListener('click', async e => {
+  const o = e.target.closest('a[data-open]');
+  if (o && toApp({type: 'scan-open', no: o.dataset.open})) { e.preventDefault(); return; }
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.del != null) { ROWS.splice(Number(b.dataset.del), 1); renderList(); return; }
   const act = b.dataset.act; if (!act) return;
@@ -265,32 +280,32 @@ $('panel').addEventListener('click', async e => {
       if (!confirm(nos.length + '건을 패킹 완료로 할까요?\n' + nos.join(', '))) return;
       b.disabled = true;
       const r = await rpc('app_pack_create', {p_picking_nos: nos});
-      beep('pack'); say('패킹번호 ' + r.created.map(x => x.packingNo).join(', '));
+      beep('pack'); say('패킹번호 ' + r.created.map(x => x.packingNo).join(', ')); tellApp({type: 'scan-changed'});
       CUR = await rpc('app_qr', {p_picking_no: CUR.pickingNo}); renderCard();
     } else if (act === 'close') {
       if (!confirm(CUR.shipment.packingNo + ' 출고 마감할까요?')) return;
       b.disabled = true;
       await rpc('app_ship_close', {p_packing_nos: [CUR.shipment.packingNo], p_close: true});
-      beep('ship'); say('출고 마감했습니다.');
+      beep('ship'); say('출고 마감했습니다.'); tellApp({type: 'scan-changed'});
       CUR = await rpc('app_qr', {p_picking_no: CUR.pickingNo}); renderCard();
     } else if (act === 'bpack') {
       const nos = ROWS.filter(d => d.stage === 'pack').map(d => d.pickingNo);
       if (!confirm(nos.length + '건을 패킹 완료로 할까요?\n받는 곳이 같은 건은 한 패킹으로 묶입니다.\n' + nos.join(', '))) return;
       b.disabled = true;
       const r = await rpc('app_pack_create', {p_picking_nos: nos});
-      beep('pack'); say('패킹번호 ' + r.created.map(x => x.packingNo).join(', ')); await refreshRows();
+      beep('pack'); say('패킹번호 ' + r.created.map(x => x.packingNo).join(', ')); tellApp({type: 'scan-changed'}); await refreshRows();
     } else if (act === 'bclose') {
       const pks = [...new Set(ROWS.filter(d => d.stage === 'ship').map(d => d.shipment.packingNo))];
       if (!confirm('패킹 ' + pks.length + '개를 출고 마감할까요?\n' + pks.join(', '))) return;
       b.disabled = true;
       await rpc('app_ship_close', {p_packing_nos: pks, p_close: true});
-      beep('ship'); say('출고 마감했습니다.'); await refreshRows();
+      beep('ship'); say('출고 마감했습니다.'); tellApp({type: 'scan-changed'}); await refreshRows();
     }
   } catch (err) { b.disabled = false; beep('bad'); say(err.message, true); }
 });
 
 /* 카메라 */
-let stream = null, raf = 0, last = 0, busy = false, det = null, leaving = false;
+let stream = null, raf = 0, last = 0, busy = false, det = null;
 function stop() { cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
 async function read(v) {
   if (det) { const r = await det.detect(v); return r.length ? r[0].rawValue : ''; }
@@ -334,7 +349,7 @@ $('m-single').onclick = () => setMode('single');
 $('m-batch').onclick = () => setMode('batch');
 $('retry').onclick = start;
 $('snd').onclick = unlock;
-$('back').onclick = e => { e.preventDefault(); leaving = true; stop(); if (ret) location.replace(appLink('')); else history.back(); };
+$('back').onclick = e => { e.preventDefault(); if (toApp({type: 'scan-back'})) return; leaving = true; stop(); if (ret) location.replace(appLink('')); else history.back(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else if (!stream && !leaving) start(); });
 
 setMode(mode);
