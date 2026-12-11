@@ -61,7 +61,7 @@
 <div id="msg">카메라를 켜는 중…</div>
 <div class="panel" id="panel"><div id="card" class="hidden"></div><ul id="list" class="hidden"></ul><div class="card hidden" id="bacts"></div></div>
 <footer>
-  <a class="btn" id="back" href="#">웹앱으로</a>
+  <a class="btn" id="back" href="#">← 작업 화면으로</a>
   <button id="retry" class="hidden">카메라 다시 켜기</button>
 </footer>
 <script src="jsqr.js"></script>
@@ -103,7 +103,7 @@ async function rpc(name, args) {
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     const m = body && (body.message || body.hint) || ('HTTP ' + res.status);
-    if (/SESSION_EXPIRED/.test(m)) { sessionStorage.removeItem('scanAuth'); throw new Error('접속 시간이 지났습니다. "웹앱으로"를 눌러 돌아간 뒤 QR 스캔을 다시 누르세요.'); }
+    if (/SESSION_EXPIRED/.test(m)) { sessionStorage.removeItem('scanAuth'); throw new Error('접속 시간이 지났습니다. "← 작업 화면으로"를 눌러 돌아간 뒤 QR 스캔을 다시 누르세요.'); }
     throw new Error(m);
   }
   return body;
@@ -170,7 +170,7 @@ function toApp(msg) {
     if (window.opener && !window.opener.closed) {
       window.opener.postMessage(msg, '*');
       leaving = true; stop(); window.close();
-      setTimeout(() => { leaving = false; if (!document.hidden) start(); say('이 탭을 닫으면 웹앱으로 돌아갑니다.'); }, 800);   // 닫히지 않은 경우
+      setTimeout(() => { leaving = false; if (!document.hidden) start(); say('이 탭을 닫으면 작업 화면으로 돌아갑니다.'); }, 800);   // 닫히지 않은 경우
       return true;
     }
   } catch (_) {}
@@ -200,7 +200,7 @@ function renderCard() {
   }
   if (d.stage === 'ship') h += '<button class="okb" data-act="close">출고 마감</button>';
   if (d.stage === 'ship' || d.stage === 'shipped') h += '<button data-act="say">🔊 다시 듣기</button>';
-  if (d.stage !== 'none') h += '<a class="btn" data-open="' + esc(d.pickingNo) + '" href="' + esc(openLink(d.pickingNo)) + '">웹앱에서 열기' + (d.stage === 'pick' ? ' (피킹 화면)' : '') + '</a>';
+  if (d.stage !== 'none') h += '<a class="btn" data-open="' + esc(d.pickingNo) + '" href="' + esc(openLink(d.pickingNo)) + '">' + (d.stage === 'pick' ? '피킹 화면 열기' : '작업 화면에서 자세히 보기') + '</a>';
   h += '</div></div>';
   el.innerHTML = h; el.classList.remove('hidden');
 }
@@ -241,10 +241,10 @@ async function found(text) {
   if (text === lastCode && now - lastAt < 3000) return;   // 같은 QR을 계속 비추는 중
   lastCode = text; lastAt = now;
   const no = pickNo(text);
-  if (!no) { beep('bad'); say('이 웹앱의 피킹리스트 QR이 아닙니다.', true); return; }
+  if (!no) { beep('bad'); say('유상발송 피킹리스트 QR이 아닙니다.', true); return; }
   $('frame').classList.add('hit'); setTimeout(() => $('frame').classList.remove('hit'), 400);
   if (!AUTH) {   // 출입증 없음: 예전처럼 웹앱으로
-    if (!ret) { say('웹앱의 QR 스캔 버튼으로 들어와야 합니다.', true); return; }
+    if (!ret) { say('작업 화면의 QR 스캔 버튼으로 들어와야 합니다.', true); return; }
     beep('pick'); stop(); location.replace(appLink('&qr=' + encodeURIComponent(no) + '&src=scan')); return;
   }
   if (mode === 'single' && CUR && CUR.pickingNo === no) return;
@@ -269,6 +269,7 @@ async function refreshRows() {
 $('panel').addEventListener('click', async e => {
   const o = e.target.closest('a[data-open]');
   if (o && toApp({type: 'scan-open', no: o.dataset.open})) { e.preventDefault(); return; }
+  if (o) { leaving = true; stop(); say('작업 화면을 여는 중… (몇 초 걸립니다)'); }
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.del != null) { ROWS.splice(Number(b.dataset.del), 1); renderList(); return; }
   const act = b.dataset.act; if (!act) return;
@@ -349,14 +350,14 @@ $('m-single').onclick = () => setMode('single');
 $('m-batch').onclick = () => setMode('batch');
 $('retry').onclick = start;
 $('snd').onclick = unlock;
-$('back').onclick = e => { e.preventDefault(); if (toApp({type: 'scan-back'})) return; leaving = true; stop(); if (ret) location.replace(appLink('')); else history.back(); };
+$('back').onclick = e => { e.preventDefault(); if (toApp({type: 'scan-back'})) return; leaving = true; stop(); say('작업 화면을 여는 중… (몇 초 걸립니다)'); if (ret) location.replace(appLink('')); else history.back(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else if (!stream && !leaving) start(); });
 
 setMode(mode);
 if (AUTH) {
   $('snd').classList.remove('hidden');
   rpc('app_scan_cfg').then(c => { CFG = Object.assign({}, CFG_DEF, c); }).catch(err => say(err.message, true));
-} else if (!ret) say('웹앱의 QR 스캔 버튼으로 들어와야 합니다.', true);
+} else if (!ret) say('작업 화면의 QR 스캔 버튼으로 들어와야 합니다.', true);
 start();
 </script>
 </body>
