@@ -1,0 +1,11 @@
+{
+  "name": "유상주문 QR 스캔",
+  "short_name": "QR 스캔",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#09090b",
+  "theme_color": "#18181b",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

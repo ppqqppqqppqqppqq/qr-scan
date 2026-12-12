@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <title>QR 스캔</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#18181b">
 <style>
   :root { --ink: #18181b; --line: #3f3f46; --accent: #f59e0b; --ok: #059669; --bad: #dc2626; --sub: #a1a1aa; }
   * { box-sizing: border-box; }
@@ -27,7 +30,7 @@
   #snd { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); background: rgba(0,0,0,.7); font-size: 13px; padding: 6px 12px; }
   #msg { padding: 10px 12px; font-size: 15px; font-weight: 700; background: var(--ink); }
   #msg.bad { color: #fca5a5; }
-  .panel { background: var(--ink); overflow-y: auto; max-height: 52vh; }
+  .panel { background: var(--ink); overflow-y: auto; max-height: 58vh; }
   .card { padding: 12px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); }
   .card .no { color: var(--sub); font-size: 13px; }
   .card h2 { margin: 0; font-size: 24px; }
@@ -48,18 +51,39 @@
   .chip.pack { background: var(--accent); color: #18181b; } .chip.ship { background: #6366f1; } .chip.shipped { background: var(--ok); } .chip.bad { background: var(--bad); }
   footer { display: flex; gap: 8px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: var(--ink); }
   footer > * { flex: 1; height: 50px; font-size: 16px; display: flex; align-items: center; justify-content: center; }
+  .lines { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+  .lines li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 7px 0; border-bottom: 1px solid #27272a; font-size: 14px; }
+  .lines li .lc { color: var(--sub); font-size: 12px; }
+  .lines li .lq { font-weight: 900; font-size: 16px; text-align: right; }
+  .lines li.dn { opacity: .55; } .lines li.dn .lq::after { content: ' ✓'; color: var(--ok); }
+  .lines li.cx { text-decoration: line-through; opacity: .45; }
+  .lines li.cxp { opacity: 1; text-decoration: none; background: #422006; border-radius: 8px; padding: 7px 6px; }
+  .lines .sub { grid-column: 1 / -1; color: var(--accent); font-size: 12px; font-weight: 800; padding-top: 6px; border: 0; }
+  .band { border-radius: 10px; padding: 8px 10px; font-size: 14px; font-weight: 800; }
+  .band.warn { background: #fef3c7; color: #78350f; } .band.info { background: #27272a; color: #e4e4e7; } .band.ok { background: #d1fae5; color: #065f46; }
+  .por { display: flex; flex-wrap: wrap; gap: 6px; }
+  .por span { background: #27272a; border-radius: 8px; padding: 4px 8px; font-size: 13px; font-weight: 800; }
+  .por span.done { background: #064e3b; color: #a7f3d0; } .por span.me { outline: 2px solid var(--accent); }
+  .grp { padding: 10px 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .grp h3 { margin: 0; font-size: 17px; } .grp .ad { color: var(--sub); font-size: 13px; }
+  .grp .nos { display: flex; flex-wrap: wrap; gap: 6px; }
+  .grp .nos span { background: #27272a; border-radius: 8px; padding: 4px 4px 4px 8px; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 2px; }
+  .grp .nos span button { background: none; padding: 0 6px; color: var(--sub); font-size: 16px; }
+  .grp .more { color: var(--accent); font-size: 13px; font-weight: 800; }
+  .sec { padding: 8px 12px 0; color: var(--sub); font-size: 13px; font-weight: 800; }
+  .row2 { display: flex; gap: 6px; } .row2 > * { flex: 1; }
+  .sm { height: 42px !important; font-size: 14px !important; }
   .hidden { display: none !important; }
 </style>
 </head>
 <body>
 <header>
   <b>QR 스캔</b><span class="tb hidden" id="tb">테스트</span><span class="who" id="who"></span>
-  <div class="seg" role="group" aria-label="스캔 방식"><button id="m-single">한 건</button><button id="m-batch">연속</button></div>
   <button id="torch" class="hidden" aria-label="손전등">💡</button>
 </header>
 <div class="cam"><video id="v" playsinline muted autoplay></video><div class="frame" id="frame"></div><button id="snd" class="hidden">🔊 화면을 한 번 누르면 소리가 켜집니다</button></div>
 <div id="msg">카메라를 켜는 중…</div>
-<div class="panel" id="panel"><div id="card" class="hidden"></div><ul id="list" class="hidden"></ul><div class="card hidden" id="bacts"></div></div>
+<div class="panel" id="panel"><div id="card" class="hidden"></div><div id="packs"></div><div id="ships"></div></div>
 <footer>
   <a class="btn" id="back" href="#">← 작업 화면으로</a>
   <button id="retry" class="hidden">카메라 다시 켜기</button>
@@ -68,10 +92,11 @@
 <script>
 'use strict';
 /* 새 화면(?screen=app) 전용 QR 스캐너. 구글 웹앱(iframe)은 카메라를 쓸 수 없어 이 페이지를 따로 둡니다.
- * 부르는 법: 이 페이지?return=<웹앱 주소(…/exec)>&mode=single|batch#t=<출입증>&u=<Supabase 주소>&k=<공개 키>&n=<이름>&x=1(테스트)
- * - 출입증(#… 부분)은 서버로 보내지지 않고, 이 탭의 sessionStorage 에만 두며 주소창에서 바로 지웁니다(탭을 닫으면 사라짐).
- * - 출입증이 있으면 QR을 읽는 즉시 이 화면에서 결과를 보여 주고 패킹 완료·출고 마감까지 처리합니다.
- * - 출입증이 없으면 예전처럼 웹앱으로 돌려보냅니다(<웹앱>?screen=app&qr=…&src=scan).
+ * 부르는 법: 이 페이지?return=<웹앱 주소(…/exec)>#t=<출입증>&u=<Supabase 주소>&k=<공개 키>&n=<이름>&x=1(테스트)
+ * - 출입증(#… 부분)은 서버로 보내지지 않고 이 기기에만 둡니다(6시간 안 쓰면 지움). 주소창에서는 바로 지웁니다.
+ *   그래서 홈 화면 바로가기로 열어도 바로 카메라가 뜹니다. 시간이 지나면 작업 화면에서 다시 로그인.
+ * - 단계는 QR 주문의 상태로 정함(고르지 않음): 피킹 = 내 몫 다 집음, 패킹 대기 = 받는 곳별로 쌓아 한꺼번에 패킹,
+ *   출고 대기 = 수령자·운임을 읽어 주고 쌓아 두었다가 출고 완료. 처리는 언제나 버튼을 한 번 눌러야 함.
  */
 const $ = id => document.getElementById(id);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -80,20 +105,22 @@ const q = new URLSearchParams(location.search);
 const RET_OK = /^https:\/\/script\.google\.com\/(a\/[\w.-]+\/)?macros\/s\/[\w-]{20,}\/(exec|dev)$/;
 let ret = q.get('return') || localStorage.getItem('scanReturn') || '';
 if (!RET_OK.test(ret)) ret = ''; else localStorage.setItem('scanReturn', ret);
-let mode = q.get('mode') === 'batch' || q.get('mode') === 'single' ? q.get('mode') : (localStorage.getItem('scanMode') || 'single');
 const NO_OK = /^[A-Za-z0-9][A-Za-z0-9_.\-]{2,79}$/;
+const IDLE_MS = 6 * 3600 * 1000;
 
-/* 출입증 */
+/* 출입증: 이 기기 localStorage, 마지막 사용 뒤 6시간 */
 let AUTH = null;
 (function () {
   const h = new URLSearchParams(location.hash.slice(1));
   if (h.get('t')) {
-    const a = {t: h.get('t'), u: (h.get('u') || '').replace(/\/+$/, ''), k: h.get('k') || '', n: h.get('n') || '', x: h.get('x') === '1'};
-    if (/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(a.u) && a.k && a.t.length >= 16) sessionStorage.setItem('scanAuth', JSON.stringify(a));
+    const a = {t: h.get('t'), u: (h.get('u') || '').replace(/\/+$/, ''), k: h.get('k') || '', n: h.get('n') || '', x: h.get('x') === '1', at: Date.now()};
+    if (/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(a.u) && a.k && a.t.length >= 16) localStorage.setItem('scanAuth', JSON.stringify(a));
     history.replaceState(null, '', location.pathname + location.search);   // 주소창·방문 기록에서 출입증 지움
   }
-  try { AUTH = JSON.parse(sessionStorage.getItem('scanAuth') || 'null'); } catch (_) { AUTH = null; }
+  try { sessionStorage.removeItem('scanAuth'); AUTH = JSON.parse(localStorage.getItem('scanAuth') || 'null'); } catch (_) { AUTH = null; }
+  if (AUTH && !(Date.now() - (AUTH.at || 0) < IDLE_MS)) { localStorage.removeItem('scanAuth'); AUTH = null; }
 })();
+function touchAuth() { if (AUTH) { AUTH.at = Date.now(); try { localStorage.setItem('scanAuth', JSON.stringify(AUTH)); } catch (_) {} } }
 if (AUTH) { $('who').textContent = AUTH.n; $('tb').classList.toggle('hidden', !AUTH.x); }
 async function rpc(name, args) {
   const res = await fetch(AUTH.u + '/rest/v1/rpc/' + name, {
@@ -103,9 +130,10 @@ async function rpc(name, args) {
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     const m = body && (body.message || body.hint) || ('HTTP ' + res.status);
-    if (/SESSION_EXPIRED/.test(m)) { sessionStorage.removeItem('scanAuth'); throw new Error('접속 시간이 지났습니다. "← 작업 화면으로"를 눌러 돌아간 뒤 QR 스캔을 다시 누르세요.'); }
+    if (/SESSION_EXPIRED/.test(m)) { localStorage.removeItem('scanAuth'); AUTH = null; throw new Error('로그인 시간이 지났습니다. "← 작업 화면으로"를 눌러 로그인한 뒤 QR 스캔을 다시 누르세요.'); }
     throw new Error(m);
   }
+  touchAuth();
   return body;
 }
 
@@ -153,15 +181,16 @@ function sayText(tpl, d) {
     '피킹넘버': no, '번호끝': no.replace(/\D/g, '').slice(-4).replace(/^0+(?=\d)/, ''), '배송방법': d.shipMethod || '', '남은수': String(d.waitItems || 0), '패킹번호': s.packingNo || ''};
   return String(tpl || '').replace(/\{(수령자|주문자|운임|피킹넘버|번호끝|배송방법|남은수|패킹번호)\}/g, (m, k) => val[k]);
 }
-const KEY = {pick: 'pick', pack: 'pack', ship: 'ship', shipped: 'ship'};
+// 음성은 출고(수령자·운임)와 잘못 찍음(이미 출고·취소 주문)만. 나머지는 설정의 신호음.
+const BAD_SAY = {shipped: '이미 출고', canceled: '취소된 주문', none: '없는 번호'};
 function announce(d) {
-  const k = KEY[d.stage]; if (!k) { beep('bad'); return; }
-  const snd = CFG[k + 'Sound'];
+  if (BAD_SAY[d.stage]) { beep('bad'); setTimeout(() => speak(BAD_SAY[d.stage]), 450); return; }
+  const k = d.stage, snd = CFG[k + 'Sound'];
   if (snd === 'voice') speak(sayText(CFG[k + 'Text'], d)); else if (snd === 'beep') beep(k);
 }
 
 /* 화면 */
-const STAGE = {pick: '피킹 중', pack: '패킹 대기', ship: '출고 대기', shipped: '출고 끝', canceled: '취소된 건', none: '없는 번호'};
+const STAGE = {pick: '피킹', pack: '패킹 대기', ship: '출고 대기', shipped: '이미 출고됨', canceled: '취소된 주문', none: '없는 번호'};
 function say(t, bad) { $('msg').textContent = t; $('msg').classList.toggle('bad', !!bad); }
 function appLink(extra) { return ret + '?screen=app' + (extra || ''); }
 // 웹앱 탭이 새 탭으로 이 스캐너를 열었으면(opener) 알리고 이 탭을 닫아 바로 돌아감. 아니면 웹앱 주소로 이동
@@ -178,51 +207,86 @@ function toApp(msg) {
 }
 function tellApp(msg) { try { if (window.opener && !window.opener.closed) window.opener.postMessage(msg, '*'); } catch (_) {} }
 function openLink(no) { return ret ? appLink('&qr=' + encodeURIComponent(no) + '&src=open') : '#'; }
-let CUR = null, leaving = false;          // 한 건 모드에서 보고 있는 건, 웹앱으로 떠나는 중
-const ROWS = [];         // 연속 모드 목록 (최근 것이 위)
+let CUR = null, leaving = false;   // 피킹·끝난 건 카드
+const PACK = [];                   // 패킹 대기로 찍은 건 (찍은 순서)
+const SHIP = [];                   // 출고 대기로 찍은 건 (패킹번호마다 하나, 최근 것이 위)
 function freightBig(s) {
   const cls = s.freight === '선불' ? 'pre' : s.freight === '후불' ? 'post' : 'none';
   return '<div class="big ' + cls + '">' + esc(s.freight === '후불' ? '착불' : (s.freight || '운임 미정')) + '</div>';
 }
+const kv = (k, v) => v || v === 0 ? '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>' : '';
+function lineHtml(i) {
+  const cx = !!i.cancel, dn = !cx && i.status !== '접수';
+  return '<li class="' + (cx ? (i.cancelAfterPrint ? 'cxp' : 'cx') : dn ? 'dn' : '') + '"><div><b>' + esc(i.partNo) + '</b> ' + esc(i.name) +
+    '<div class="lc">' + esc((i.warehouse || '창고?') + ' ' + (i.rack || '')) + (dn && i.pickedBy ? ' · ' + esc(i.pickedBy) + ' 집음' : '') +
+    (cx ? ' · ' + esc(i.cancel) + (i.cancelAfterPrint ? ' (인쇄 뒤 ' + esc(i.cancel) + '됨 · 주문서에 있어도 빼세요)' : '') : '') + '</div></div>' +
+    '<div class="lq">' + num(i.qty) + '개</div></li>';
+}
 function renderCard() {
   const el = $('card');
-  if (mode !== 'single' || !CUR) { el.classList.add('hidden'); el.innerHTML = ''; return; }
-  const d = CUR, s = d.shipment || {}, kv = (k, v) => v || v === 0 ? '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>' : '';
-  let h = '<div class="card"><div class="no">' + esc(d.pickingNo) + '</div><h2>' + esc(STAGE[d.stage] || d.stage) + '</h2>';
-  if (d.stage === 'ship' || d.stage === 'shipped') h += freightBig(s);
-  if (d.stage === 'pick') h += '<div class="big none">남은 ' + num(d.waitItems) + '개</div>';
-  h += '<dl class="kv">' + kv('수령자', d.recipient) + kv('주문자', d.orderer) + kv('배송', d.shipMethod) + kv('배송지', d.address) +
-    kv('S/O', d.extNos) + kv('부품', d.items != null ? d.items + '개' : '') + kv('패킹번호', s.packingNo) + kv('운송장', s.waybill) +
-    kv('출고 마감', s.closedAt ? s.closedAt + ' · ' + s.closedBy : '') + '</dl><div class="acts">';
-  if (d.stage === 'pack') {
-    h += '<button class="main" data-act="pack">이 건 패킹 완료</button>';
-    if (d.samePack && d.samePack.length) h += '<button data-act="packall">받는 곳 같은 ' + d.samePack.length + '건과 함께 패킹</button>';
+  if (!CUR) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  const d = CUR, s = d.shipment || {}, t = d.track || {};
+  let h = '<div class="card"><div class="no">' + esc(d.pickingNo) + ' · ' + esc(d.recipient || '') + '</div><h2>' + esc(STAGE[d.stage] || d.stage) + '</h2>';
+  if (d.stage === 'pick') {
+    const por = d.portions || [], lines = d.lines || [];
+    const mineLeft = d.myWait || 0, othersLeft = (d.waitItems || 0) - mineLeft;
+    h += '<div class="big ' + (mineLeft ? 'none' : 'pre') + '">' + (mineLeft ? '내 몫 남은 ' + mineLeft + '줄' : '내 몫 없음 / 다 집음') + '</div>';
+    if (por.length > 1 || (por[0] && !por[0].me)) h += '<div class="por">' + por.map(p => '<span class="' + (p.left ? '' : 'done') + (p.me ? ' me' : '') + '">' +
+      esc(p.who) + (p.left ? ' 몫 남음 ' + p.left + '줄' : ' 몫 다 집음 ✓') + '</span>').join('') + '</div>';
+    if (lines.some(i => i.cancelAfterPrint)) h += '<div class="band warn">인쇄 뒤 취소된 품목이 있습니다. 주문서에 있어도 빼세요.</div>';
+    if (d.requestNote) h += '<div class="band info">요청사항: ' + esc(d.requestNote) + '</div>';
+    const mine = lines.filter(i => i.mine), other = lines.filter(i => !i.mine);
+    h += '<ul class="lines">' + (mine.length ? '<li class="sub">내 담당</li>' + mine.map(lineHtml).join('') : '') +
+      (other.length ? '<li class="sub">' + (mine.length ? '다른 담당' : '이 주문 품목') + '</li>' +
+        other.map(i => lineHtml(i).replace('<div class="lc">', '<div class="lc">' + esc(i.assignee || '담당 없음') + ' · ')).join('') : '') + '</ul><div class="acts">';
+    if (mineLeft) h += '<button class="main" data-act="mine">내 몫 ' + mineLeft + '줄 다 집음</button>';
+    if (othersLeft > 0) h += '<button' + (mineLeft ? '' : ' class="main"') + ' data-act="all">' + (mineLeft ? '다른 담당 몫까지 ' + d.waitItems + '줄 모두 집음 (도움)' : '남은 ' + othersLeft + '줄 모두 집음 (도움)') + '</button>';
+    h += '<a class="btn sm" data-open="' + esc(d.pickingNo) + '" href="' + esc(openLink(d.pickingNo)) + '">피킹 화면에서 하나씩 체크</a></div>';
+  } else {
+    if (d.stage === 'shipped') h += freightBig(s);
+    h += '<dl class="kv">' + kv('수령자', d.recipient) + kv('주문자', d.orderer) + kv('배송', d.shipMethod) + kv('패킹번호', s.packingNo) +
+      kv('패킹', s.packedAt ? s.packedAt + ' · ' + s.packedBy : '') + kv('출고', s.closedAt ? s.closedAt + ' · ' + s.closedBy : '') + '</dl><div class="acts">';
+    if (d.stage !== 'none') h += '<a class="btn sm" data-open="' + esc(d.pickingNo) + '" href="' + esc(openLink(d.pickingNo)) + '">작업 화면에서 자세히 보기</a>';
+    h += '</div>';
   }
-  if (d.stage === 'ship') h += '<button class="okb" data-act="close">출고 마감</button>';
-  if (d.stage === 'ship' || d.stage === 'shipped') h += '<button data-act="say">🔊 다시 듣기</button>';
-  if (d.stage !== 'none') h += '<a class="btn" data-open="' + esc(d.pickingNo) + '" href="' + esc(openLink(d.pickingNo)) + '">' + (d.stage === 'pick' ? '피킹 화면 열기' : '작업 화면에서 자세히 보기') + '</a>';
-  h += '</div></div>';
-  el.innerHTML = h; el.classList.remove('hidden');
+  el.innerHTML = h + '</div>'; el.classList.remove('hidden');
 }
-function renderList() {
-  const b = mode === 'batch';
-  $('list').classList.toggle('hidden', !b || !ROWS.length);
-  $('bacts').classList.toggle('hidden', !b || !ROWS.length);
-  if (!b || !ROWS.length) return;
-  $('list').innerHTML = ROWS.map((d, i) => { const s = d.shipment || {};
-    return '<li><div class="tx"><b>' + esc(d.pickingNo) + '</b> <span class="chip ' + esc(d.stage) + '">' + esc(STAGE[d.stage] || d.stage) + '</span><br>' +
-      esc((d.recipient || '-') + (d.stage === 'pick' ? ' · 남은 ' + d.waitItems + '개' : s.freight ? ' · ' + (FR_SAY[s.freight] || s.freight) : '') + (s.packingNo ? ' · ' + s.packingNo : '')) +
-      '</div><button class="x" data-del="' + i + '" aria-label="' + esc(d.pickingNo) + ' 빼기">×</button></li>'; }).join('');
-  const pack = ROWS.filter(d => d.stage === 'pack'), ship = [...new Set(ROWS.filter(d => d.stage === 'ship').map(d => d.shipment.packingNo))];
-  $('bacts').innerHTML = '<div class="acts">' + (pack.length ? '<button class="main" data-act="bpack">패킹 대기 ' + pack.length + '건 패킹 완료</button>' : '') +
-    (ship.length ? '<button class="okb" data-act="bclose">출고 대기 ' + ship.length + '개 패킹 출고 마감</button>' : '') +
-    '<button data-act="bclear">목록 비우기 (' + ROWS.length + '건)</button></div>';
+function packGroups() {
+  const m = new Map();
+  PACK.forEach(d => { const g = m.get(d.groupKey) || {key: d.groupKey, rows: [], more: []}; g.rows.push(d); m.set(d.groupKey, g); });
+  m.forEach(g => { const have = new Set(g.rows.map(d => d.pickingNo)); g.more = [...new Set([].concat(...g.rows.map(d => d.samePack || [])))].filter(n => !have.has(n)); });
+  return [...m.values()];
 }
-function setMode(m) {
-  mode = m; localStorage.setItem('scanMode', m);
-  $('m-single').classList.toggle('on', m === 'single'); $('m-batch').classList.toggle('on', m === 'batch');
-  renderCard(); renderList();
+function renderPacks() {
+  const el = $('packs'), gs = packGroups();
+  if (!gs.length) { el.innerHTML = ''; return; }
+  el.innerHTML = '<div class="sec">패킹: 받는 곳별로 자동으로 나눔 (' + PACK.length + '건 · ' + gs.length + '곳)</div>' + gs.map((g, gi) => { const d = g.rows[0];
+    return '<div class="grp"><h3>' + esc(d.recipient || '-') + ' <small class="ad">' + esc(d.shipMethod || '') + '</small></h3>' +
+      '<div class="ad">' + esc(d.address || '') + '</div>' +
+      '<div class="nos">' + g.rows.map(r => '<span>' + esc(r.pickingNo) + (r.lines && r.lines.some(i => i.cancelAfterPrint) ? ' ⚠' : '') +
+        '<button data-pdel="' + esc(r.pickingNo) + '" aria-label="' + esc(r.pickingNo) + ' 빼기">×</button></span>').join('') + '</div>' +
+      (g.more.length ? '<div class="more">같은 받는 곳 패킹 대기 ' + g.more.length + '건 더 있음: ' + esc(g.more.join(', ')) + '</div>' : '') +
+      (g.rows.some(r => r.requestNote) ? '<div class="band info">요청사항: ' + esc([...new Set(g.rows.map(r => r.requestNote).filter(Boolean))].join(' / ')) + '</div>' : '') +
+      '<button class="main sm" data-pack="' + gi + '">이 받는 곳 ' + g.rows.length + '건 한 박스로 패킹</button></div>'; }).join('') +
+    '<div class="card"><div class="row2">' + (gs.length > 1 ? '<button class="main" data-act="packall">모두 받는 곳별로 패킹 (' + gs.length + '박스)</button>' : '') +
+    '<button data-act="packclear">패킹 목록 비우기</button></div></div>';
 }
+function renderShips() {
+  const el = $('ships');
+  if (!SHIP.length) { el.innerHTML = ''; return; }
+  const d0 = SHIP[0], s0 = d0.shipment || {};
+  el.innerHTML = '<div class="sec">출고: 실물 확인 뒤 완료 (' + SHIP.length + '건)</div>' +
+    '<div class="card"><div class="no">방금 찍은 건 · ' + esc(s0.packingNo) + '</div><h2>' + esc(d0.recipient || '-') + '</h2>' + freightBig(s0) +
+      '<dl class="kv">' + kv('배송', d0.shipMethod) + kv('주문자', d0.orderer) + kv('배송지', d0.address) + '</dl>' +
+      (d0.requestNote ? '<div class="band info">요청사항: ' + esc(d0.requestNote) + '</div>' : '') +
+      '<div class="row2"><button class="okb" data-ship="0">이 건 출고 완료</button><button data-act="say">🔊 다시 듣기</button></div></div>' +
+    (SHIP.length > 1 ? '<ul class="lines" style="padding:0 12px">' + SHIP.slice(1).map((d, i) => { const s = d.shipment || {};
+      return '<li><div><b>' + esc(d.recipient || '-') + '</b> · ' + esc(FR_SAY[s.freight] || s.freight || '운임 미정') + '<div class="lc">' + esc(s.packingNo) + ' · ' + esc(d.shipMethod || '') + '</div></div>' +
+        '<div class="row2"><button class="okb sm" data-ship="' + (i + 1) + '">완료</button><button class="sm" data-sdel="' + (i + 1) + '">×</button></div></li>'; }).join('') + '</ul>' : '') +
+    '<div class="card"><div class="row2">' + (SHIP.length > 1 ? '<button class="okb" data-act="shipall">' + SHIP.length + '건 모두 출고 완료</button>' : '') +
+    '<button data-act="shipclear">출고 목록 비우기</button></div></div>';
+}
+function renderAll() { renderCard(); renderPacks(); renderShips(); }
 
 /* QR 처리 */
 let lastCode = '', lastAt = 0, working = false;
@@ -241,66 +305,81 @@ async function found(text) {
   if (text === lastCode && now - lastAt < 3000) return;   // 같은 QR을 계속 비추는 중
   lastCode = text; lastAt = now;
   const no = pickNo(text);
-  if (!no) { beep('bad'); say('유상발송 피킹리스트 QR이 아닙니다.', true); return; }
+  if (!no) { beep('bad'); say('유상발송 주문서 QR이 아닙니다.', true); return; }
   $('frame').classList.add('hit'); setTimeout(() => $('frame').classList.remove('hit'), 400);
-  if (!AUTH) {   // 출입증 없음: 예전처럼 웹앱으로
-    if (!ret) { say('작업 화면의 QR 스캔 버튼으로 들어와야 합니다.', true); return; }
+  if (!AUTH) {   // 출입증 없음: 웹앱으로
+    if (!ret) { say('작업 화면에서 로그인한 뒤 QR 스캔 버튼을 누르세요.', true); return; }
     beep('pick'); stop(); location.replace(appLink('&qr=' + encodeURIComponent(no) + '&src=scan')); return;
   }
-  if (mode === 'single' && CUR && CUR.pickingNo === no) return;
-  if (mode === 'batch' && ROWS.some(d => d.pickingNo === no)) { beep('bad'); say(no + ' 은(는) 이미 찍었습니다.', true); return; }
-  if (mode === 'batch' && ROWS.length >= 30) { beep('bad'); say('한 번에 30건까지입니다. 먼저 처리하거나 비우세요.', true); return; }
+  if (CUR && CUR.pickingNo === no) return;
+  if (PACK.some(d => d.pickingNo === no)) { beep('bad'); say(no + ' 은(는) 이미 패킹 목록에 있습니다.', true); return; }
   if (working) return;
   working = true; say(no + ' 확인 중…');
   try {
     const d = await rpc('app_qr', {p_picking_no: no});
+    rpc('app_scan_log', {p_picking_no: d.pickingNo, p_stage: d.stage, p_mode: 'single'}).catch(() => {});
+    if (d.stage === 'ship' && SHIP.some(x => x.shipment.packingNo === d.shipment.packingNo)) {
+      beep('bad'); say(d.shipment.packingNo + ' (' + d.recipient + ') 은(는) 이미 출고 목록에 있습니다.', true); return;
+    }
     announce(d);
-    if (d.stage === 'none') { say(no + ' 을(를) 찾지 못했습니다.', true); return; }
-    rpc('app_scan_log', {p_picking_no: d.pickingNo, p_stage: d.stage, p_mode: mode === 'batch' ? 'batch' : 'single'}).catch(() => {});
-    if (mode === 'single') { CUR = d; renderCard(); say('다음 QR을 비추면 바로 바뀝니다.'); }
-    else { ROWS.unshift(d); renderList(); say(ROWS.length + '건째: ' + d.pickingNo + ' (' + (STAGE[d.stage] || d.stage) + ') · 다음 QR을 비추세요.'); }
+    if (d.stage === 'pack') {
+      if (PACK.length >= 100) { beep('bad'); say('패킹 목록은 100건까지입니다. 먼저 패킹하세요.', true); return; }
+      PACK.push(d); CUR = null;
+      const g = packGroups().find(x => x.key === d.groupKey);
+      say('패킹 ' + PACK.length + '건째: ' + (d.recipient || '') + ' 묶음 ' + g.rows.length + '건' + (g.more.length ? ' · 같은 받는 곳 ' + g.more.length + '건 더 있음' : '') + ' · 다음 QR');
+    } else if (d.stage === 'ship') {
+      SHIP.unshift(d); CUR = null;
+      say('출고 ' + SHIP.length + '건째: ' + (d.recipient || '') + ' · 실물 확인 뒤 "출고 완료"');
+    } else {
+      CUR = d;
+      say(d.stage === 'pick' ? (d.myWait ? '집은 뒤 "내 몫 다 집음"을 누르세요.' : '내 담당 품목이 없습니다. 도울 때만 아래 버튼.') :
+        d.stage === 'none' ? no + ' 을(를) 찾지 못했습니다.' : STAGE[d.stage] + ' — 처리할 것이 없습니다.', BAD_SAY[d.stage] ? true : false);
+    }
+    renderAll();
+    $('panel').scrollTop = 0;
   } catch (err) { beep('bad'); say(err.message, true); }
   finally { working = false; }
-}
-async function refreshRows() {
-  const fresh = await Promise.all(ROWS.map(d => rpc('app_qr', {p_picking_no: d.pickingNo}).catch(() => d)));
-  ROWS.splice(0, ROWS.length, ...fresh); renderList();
 }
 $('panel').addEventListener('click', async e => {
   const o = e.target.closest('a[data-open]');
   if (o && toApp({type: 'scan-open', no: o.dataset.open})) { e.preventDefault(); return; }
   if (o) { leaving = true; stop(); say('작업 화면을 여는 중… (몇 초 걸립니다)'); }
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.del != null) { ROWS.splice(Number(b.dataset.del), 1); renderList(); return; }
-  const act = b.dataset.act; if (!act) return;
-  if (act === 'say') { unlock(); speak(sayText(CFG.shipText, CUR)); return; }
-  if (act === 'bclear') { ROWS.length = 0; renderList(); say('목록을 비웠습니다. QR을 비추세요.'); return; }
+  const ds = b.dataset;
+  if (ds.pdel) { const i = PACK.findIndex(d => d.pickingNo === ds.pdel); if (i >= 0) PACK.splice(i, 1); renderPacks(); return; }
+  if (ds.sdel) { SHIP.splice(Number(ds.sdel), 1); renderShips(); return; }
+  const act = ds.act;
+  if (act === 'say') { unlock(); speak(sayText(CFG.shipText, SHIP[0])); return; }
+  if (act === 'packclear') { PACK.length = 0; renderPacks(); say('패킹 목록을 비웠습니다.'); return; }
+  if (act === 'shipclear') { SHIP.length = 0; renderShips(); say('출고 목록을 비웠습니다.'); return; }
   try {
-    if (act === 'pack' || act === 'packall') {
-      const nos = [CUR.pickingNo].concat(act === 'packall' ? CUR.samePack : []);
-      if (!confirm(nos.length + '건을 패킹 완료로 할까요?\n' + nos.join(', '))) return;
+    if (act === 'mine' || act === 'all') {
+      const n = act === 'mine' ? CUR.myWait : CUR.waitItems;
+      if (act === 'all' && !confirm('다른 담당 몫까지 남은 ' + n + '줄을 모두 집은 것으로 할까요?\n실제로 집었는지 확인하세요.')) return;
       b.disabled = true;
-      const r = await rpc('app_pack_create', {p_picking_nos: nos});
-      beep('pack'); say('패킹번호 ' + r.created.map(x => x.packingNo).join(', ')); tellApp({type: 'scan-changed'});
-      CUR = await rpc('app_qr', {p_picking_no: CUR.pickingNo}); renderCard();
-    } else if (act === 'close') {
-      if (!confirm(CUR.shipment.packingNo + ' 출고 마감할까요?')) return;
+      const r = await rpc('app_pick_portion', {p_picking_no: CUR.pickingNo, p_all: act === 'all'});
+      CUR = r.qr; beep('pick'); tellApp({type: 'scan-changed'});
+      const skip = (r.skipped || []).filter(s => s.pickedBy).length;
+      say((r.changed || 0) + '줄 집음으로 저장' + (skip ? ' · ' + skip + '줄은 이미 다른 사람이 집음' : '') +
+        (CUR.stage === 'pack' ? ' · 이 주문 피킹 끝 (패킹 대기)' : CUR.waitItems ? ' · 다른 담당 몫 ' + CUR.waitItems + '줄 남음' : ''));
+      renderCard();
+    } else if (ds.pack != null || act === 'packall') {
+      const gs = packGroups(), use = act === 'packall' ? gs : [gs[Number(ds.pack)]];
+      const nos = [].concat(...use.map(g => g.rows.map(d => d.pickingNo)));
+      if (!confirm(use.length + '박스(' + nos.length + '건)를 패킹 완료로 할까요?\n' + use.map(g => (g.rows[0].recipient || '-') + ': ' + g.rows.length + '건').join('\n'))) return;
       b.disabled = true;
-      await rpc('app_ship_close', {p_packing_nos: [CUR.shipment.packingNo], p_close: true});
-      beep('ship'); say('출고 마감했습니다.'); tellApp({type: 'scan-changed'});
-      CUR = await rpc('app_qr', {p_picking_no: CUR.pickingNo}); renderCard();
-    } else if (act === 'bpack') {
-      const nos = ROWS.filter(d => d.stage === 'pack').map(d => d.pickingNo);
-      if (!confirm(nos.length + '건을 패킹 완료로 할까요?\n받는 곳이 같은 건은 한 패킹으로 묶입니다.\n' + nos.join(', '))) return;
-      b.disabled = true;
-      const r = await rpc('app_pack_create', {p_picking_nos: nos});
-      beep('pack'); say('패킹번호 ' + r.created.map(x => x.packingNo).join(', ')); tellApp({type: 'scan-changed'}); await refreshRows();
-    } else if (act === 'bclose') {
-      const pks = [...new Set(ROWS.filter(d => d.stage === 'ship').map(d => d.shipment.packingNo))];
-      if (!confirm('패킹 ' + pks.length + '개를 출고 마감할까요?\n' + pks.join(', '))) return;
+      const out = [];
+      for (const g of use) { const r = await rpc('app_pack_create', {p_picking_nos: g.rows.map(d => d.pickingNo)}); out.push(...r.created.map(x => x.packingNo)); }
+      for (let i = PACK.length - 1; i >= 0; i--) if (nos.includes(PACK[i].pickingNo)) PACK.splice(i, 1);
+      beep('pack'); say('패킹번호 ' + out.join(', ')); tellApp({type: 'scan-changed'}); renderPacks();
+    } else if (ds.ship != null || act === 'shipall') {
+      const use = act === 'shipall' ? SHIP.slice() : [SHIP[Number(ds.ship)]];
+      const pks = use.map(d => d.shipment.packingNo);
+      if (!confirm(pks.length + '건을 출고 완료로 할까요?\n' + use.map(d => (d.recipient || '-') + ' · ' + (FR_SAY[d.shipment.freight] || d.shipment.freight || '운임 미정')).join('\n'))) return;
       b.disabled = true;
       await rpc('app_ship_close', {p_packing_nos: pks, p_close: true});
-      beep('ship'); say('출고 마감했습니다.'); tellApp({type: 'scan-changed'}); await refreshRows();
+      for (let i = SHIP.length - 1; i >= 0; i--) if (pks.includes(SHIP[i].shipment.packingNo)) SHIP.splice(i, 1);
+      beep('ship'); say(pks.length + '건 출고 완료했습니다.'); tellApp({type: 'scan-changed'}); renderShips();
     }
   } catch (err) { b.disabled = false; beep('bad'); say(err.message, true); }
 });
@@ -333,7 +412,7 @@ async function start() {
   const v = $('v'); v.srcObject = stream; try { await v.play(); } catch (_) {}
   const tr = stream.getVideoTracks()[0];
   try { if (tr.getCapabilities && tr.getCapabilities().torch) $('torch').classList.remove('hidden'); } catch (_) {}
-  if (!CUR && !ROWS.length) say(mode === 'batch' ? 'QR을 차례로 비추세요.' : 'QR을 네모 안에 비추세요.');
+  if (AUTH && !CUR && !PACK.length && !SHIP.length) say('주문서 QR을 네모 안에 비추세요. 단계는 저절로 알아봅니다.');
   const tick = async now => {
     if (!stream) return;
     raf = requestAnimationFrame(tick);
@@ -346,18 +425,15 @@ async function start() {
 }
 let torchOn = false;
 $('torch').onclick = async () => { try { torchOn = !torchOn; await stream.getVideoTracks()[0].applyConstraints({advanced: [{torch: torchOn}]}); } catch (_) {} };
-$('m-single').onclick = () => setMode('single');
-$('m-batch').onclick = () => setMode('batch');
 $('retry').onclick = start;
 $('snd').onclick = unlock;
 $('back').onclick = e => { e.preventDefault(); if (toApp({type: 'scan-back'})) return; leaving = true; stop(); say('작업 화면을 여는 중… (몇 초 걸립니다)'); if (ret) location.replace(appLink('')); else history.back(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else if (!stream && !leaving) start(); });
 
-setMode(mode);
 if (AUTH) {
   $('snd').classList.remove('hidden');
   rpc('app_scan_cfg').then(c => { CFG = Object.assign({}, CFG_DEF, c); }).catch(err => say(err.message, true));
-} else if (!ret) say('작업 화면의 QR 스캔 버튼으로 들어와야 합니다.', true);
+} else say(ret ? '로그인이 필요합니다. "← 작업 화면으로"를 눌러 로그인한 뒤 QR 스캔을 누르세요.' : '작업 화면의 QR 스캔 버튼으로 들어와야 합니다.', true);
 start();
 </script>
 </body>
