@@ -138,7 +138,7 @@ async function rpc(name, args) {
 }
 
 /* 소리: 설정(웹앱 설정 → 스캔·음성)을 따름. 여성 한국어 목소리 우선 */
-const CFG_DEF = {pickSound: 'beep', pickText: '{번호끝}번, 남은 {남은수}개', packSound: 'beep', packText: '{수령자}, 패킹 대기', shipSound: 'voice', shipText: '{수령자}, {운임}', rate: 0.95};
+const CFG_DEF = {pickSound: 'beep', pickText: '{번호끝}번, 남은 {남은수}개', pickBeep: 'double', packSound: 'beep', packText: '{수령자}, 패킹 대기', packBeep: 'dingdong', shipSound: 'voice', shipText: '{수령자}, {운임}', shipBeep: 'bell', rate: 0.95};
 let CFG = CFG_DEF, ac = null, unlocked = false;
 function unlock() {
   if (unlocked) return; unlocked = true; $('snd').classList.add('hidden');
@@ -146,19 +146,39 @@ function unlock() {
   try { if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); } catch (_) {}
 }
 document.addEventListener('pointerdown', unlock, {once: false, passive: true});
-const BEEP = {pick: [[880, .12]], pack: [[880, .1], [0, .05], [1175, .12]], ship: [[1175, .18]], bad: [[330, .15], [0, .08], [330, .25]]};
-function beep(kind) {
-  if (navigator.vibrate) navigator.vibrate(kind === 'bad' ? [90, 60, 90] : 60);
+// 신호음 종류 (웹앱 설정 화면과 같은 목록). [이름, 파형, [[주파수, 길이초], …]] — 0 은 쉼
+const TONES = {
+  double: ['삐삐 (짧게 두 번)', 'square', [[1047, .08], [0, .07], [1047, .08]]],
+  dingdong: ['딩동 (부드럽게)', 'sine', [[1175, .22], [0, .03], [880, .32]]],
+  bell: ['종 (맑게 울림)', 'sine', [[1568, .6]]],
+  ding: ['딩 (높게 한 번)', 'sine', [[1319, .2]]],
+  up3: ['올라가는 세 음 (도미솔)', 'triangle', [[784, .1], [0, .02], [988, .1], [0, .02], [1319, .18]]],
+  down3: ['내려가는 세 음 (솔미도)', 'triangle', [[1319, .1], [0, .02], [988, .1], [0, .02], [784, .18]]],
+  triple: ['삐삐삐 (빠르게 세 번)', 'square', [[1568, .06], [0, .05], [1568, .06], [0, .05], [1568, .06]]],
+  long: ['삐— (길게)', 'square', [[988, .45]]],
+  low: ['뚜 (낮게)', 'sawtooth', [[440, .22]]],
+  bad: ['경고', 'sawtooth', [[220, .18], [0, .08], [220, .3]]],
+  ok: ['처리 완료', 'sine', [[1047, .08], [0, .02], [1568, .16]]]
+};
+const VOL = {sine: .7, triangle: .6, square: .28, sawtooth: .3};
+// 소리를 내고, 끝나는 데 걸리는 시간(초)을 돌려줌
+function tone(id) {
+  const t0 = TONES[id]; if (!t0) return 0;
+  if (navigator.vibrate) navigator.vibrate(id === 'bad' ? [90, 60, 90] : 50);
+  let len = 0;
   try {
     ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume();
-    let t = ac.currentTime + .02;
-    (BEEP[kind] || BEEP.pick).forEach(([f, d]) => {
-      if (f) { const o = ac.createOscillator(), g = ac.createGain(); o.type = 'square'; o.frequency.value = f;
-        g.gain.setValueAtTime(.18, t); g.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + d); }
-      t += d;
+    let t = ac.currentTime + .01;
+    t0[2].forEach(([f, d]) => {
+      if (f) { const o = ac.createOscillator(), g = ac.createGain(); o.type = t0[1]; o.frequency.value = f;
+        g.gain.setValueAtTime(VOL[t0[1]] || .3, t); g.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + d); }
+      t += d; len += d;
     });
   } catch (_) {}
+  return len;
 }
+function beep(kind) { return tone(kind === 'bad' ? 'bad' : (CFG[kind + 'Beep'] || DEF_BEEP[kind] || 'ding')); }
+const DEF_BEEP = {pick: 'double', pack: 'dingdong', ship: 'bell'};
 function koVoice() {
   if (!('speechSynthesis' in window)) return null;
   const vs = speechSynthesis.getVoices().filter(v => /^ko/i.test(v.lang));
@@ -169,7 +189,7 @@ function koVoice() {
 if ('speechSynthesis' in window) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices(); }
 function speak(text) {
   if (!text || !('speechSynthesis' in window)) return;
-  speechSynthesis.cancel();
+  if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text); u.lang = 'ko-KR'; u.rate = Number(CFG.rate) || 0.95; u.pitch = 1.1;
   const v = koVoice(); if (v) u.voice = v;
   speechSynthesis.speak(u);
@@ -184,9 +204,10 @@ function sayText(tpl, d) {
 // 음성은 출고(수령자·운임)와 잘못 찍음(이미 출고·취소 주문)만. 나머지는 설정의 신호음.
 const BAD_SAY = {shipped: '이미 출고', canceled: '취소된 주문', none: '없는 번호'};
 function announce(d) {
-  if (BAD_SAY[d.stage]) { beep('bad'); setTimeout(() => speak(BAD_SAY[d.stage]), 450); return; }
-  const k = d.stage, snd = CFG[k + 'Sound'];
-  if (snd === 'voice') speak(sayText(CFG[k + 'Text'], d)); else if (snd === 'beep') beep(k);
+  if (BAD_SAY[d.stage]) { const n = beep('bad'); setTimeout(() => speak(BAD_SAY[d.stage]), n * 1000 + 80); return; }
+  const k = d.stage, snd = CFG[k + 'Sound']; if (snd === 'none') return;
+  const n = beep(k);   // 단계 신호음 먼저 (단계를 소리로 바로 구분)
+  if (snd === 'voice') { const txt = sayText(CFG[k + 'Text'], d); setTimeout(() => speak(txt), n * 1000 + 80); }
 }
 
 /* 화면 */
@@ -307,6 +328,7 @@ async function found(text) {
   const no = pickNo(text);
   if (!no) { beep('bad'); say('유상발송 주문서 QR이 아닙니다.', true); return; }
   $('frame').classList.add('hit'); setTimeout(() => $('frame').classList.remove('hit'), 400);
+  if (navigator.vibrate) navigator.vibrate(25);   // 읽었음을 바로 알림 (단계 소리는 확인 뒤)
   if (!AUTH) {   // 출입증 없음: 웹앱으로
     if (!ret) { say('작업 화면에서 로그인한 뒤 QR 스캔 버튼을 누르세요.', true); return; }
     beep('pick'); stop(); location.replace(appLink('&qr=' + encodeURIComponent(no) + '&src=scan')); return;
@@ -364,7 +386,7 @@ $('panel').addEventListener('click', async e => {
       if (act === 'all' && !confirm('다른 담당 몫까지 남은 ' + n + '줄을 모두 집은 것으로 할까요?\n실제로 집었는지 확인하세요.')) return;
       b.disabled = true;
       const r = await rpc('app_pick_portion', {p_picking_no: CUR.pickingNo, p_all: act === 'all'});
-      CUR = r.qr; beep('pick'); tellApp({type: 'scan-changed'});
+      CUR = r.qr; tone('ok'); tellApp({type: 'scan-changed'});
       const skip = (r.skipped || []).filter(s => s.pickedBy).length;
       say((r.changed || 0) + '줄 집음으로 저장' + (skip ? ' · ' + skip + '줄은 이미 다른 사람이 집음' : '') +
         (CUR.stage === 'pack' ? ' · 이 주문 피킹 끝 (패킹 대기)' : CUR.waitItems ? ' · 다른 담당 몫 ' + CUR.waitItems + '줄 남음' : ''));
@@ -377,7 +399,7 @@ $('panel').addEventListener('click', async e => {
       const out = [];
       for (const g of use) { const r = await rpc('app_pack_create', {p_picking_nos: g.rows.map(d => d.pickingNo)}); out.push(...r.created.map(x => x.packingNo)); }
       for (let i = PACK.length - 1; i >= 0; i--) if (nos.includes(PACK[i].pickingNo)) PACK.splice(i, 1);
-      beep('pack'); say('패킹번호 ' + out.join(', ')); tellApp({type: 'scan-changed'}); renderPacks();
+      tone('ok'); say('패킹번호 ' + out.join(', ')); tellApp({type: 'scan-changed'}); renderPacks();
     } else if (ds.ship != null || act === 'shipall') {
       const use = act === 'shipall' ? SHIP.slice() : [SHIP[Number(ds.ship)]];
       const pks = use.map(d => d.shipment.packingNo);
@@ -385,7 +407,7 @@ $('panel').addEventListener('click', async e => {
       b.disabled = true;
       await rpc('app_ship_close', {p_packing_nos: pks, p_close: true});
       for (let i = SHIP.length - 1; i >= 0; i--) if (pks.includes(SHIP[i].shipment.packingNo)) SHIP.splice(i, 1);
-      beep('ship'); say(pks.length + '건 출고 완료했습니다.'); tellApp({type: 'scan-changed'}); renderShips();
+      tone('ok'); say(pks.length + '건 출고 완료했습니다.'); tellApp({type: 'scan-changed'}); renderShips();
     }
   } catch (err) { b.disabled = false; beep('bad'); say(err.message, true); }
 });
