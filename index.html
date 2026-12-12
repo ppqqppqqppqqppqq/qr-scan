@@ -330,6 +330,12 @@ async function found(text) {
     } else if (d.stage === 'ship') {
       SHIP.unshift(d); CUR = null;
       say('출고 ' + SHIP.length + '건째: ' + (d.recipient || '') + ' · 실물 확인 뒤 "출고 완료"');
+    } else if (d.stage === 'pick') {
+      // 피킹: 사진과 현물을 대조하며 하나씩 체크하도록 작업 화면의 주문별 피킹 세부로 바로 이동
+      say(no + ' 피킹 화면을 여는 중… (몇 초 걸립니다)');
+      if (toApp({type: 'scan-open', no: no})) return;
+      if (ret) { leaving = true; stop(); location.replace(openLink(no)); return; }
+      CUR = d;
     } else {
       CUR = d;
       say(d.stage === 'pick' ? (d.myWait ? '집은 뒤 "내 몫 다 집음"을 누르세요.' : '내 담당 품목이 없습니다. 도울 때만 아래 버튼.') :
