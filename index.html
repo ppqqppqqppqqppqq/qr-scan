@@ -73,6 +73,12 @@
   .sec { padding: 8px 12px 0; color: var(--sub); font-size: 13px; font-weight: 800; }
   .row2 { display: flex; gap: 6px; } .row2 > * { flex: 1; }
   .sm { height: 42px !important; font-size: 14px !important; }
+  /* 지금 무슨 업무인지: 카메라 바로 아래 큰 색 띠 (12/17) */
+  #stage { padding: 8px 12px; text-align: center; font-size: 26px; font-weight: 900; line-height: 1.2; color: #fff; }
+  #stage small { display: block; font-size: 14px; font-weight: 700; }
+  #stage.pick { background: #f59e0b; color: #18181b; } #stage.pack { background: #1d4ed8; } #stage.ship { background: #047857; } #stage.bad { background: #b91c1c; }
+  .panel { display: flex; flex-direction: column; }
+  .sec.pack { border-left: 6px solid #3b82f6; color: #bfdbfe; font-size: 15px; padding: 6px 12px; margin-top: 8px; } .sec.ship { border-left: 6px solid #10b981; color: #a7f3d0; font-size: 15px; padding: 6px 12px; margin-top: 8px; }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -82,6 +88,7 @@
   <button id="torch" class="hidden" aria-label="손전등">💡</button>
 </header>
 <div class="cam"><video id="v" playsinline muted autoplay></video><div class="frame" id="frame"></div><button id="snd" class="hidden">🔊 화면을 한 번 누르면 소리가 켜집니다</button></div>
+<div id="stage" class="hidden" role="status"></div>
 <div id="msg">카메라를 켜는 중…</div>
 <div class="panel" id="panel"><div id="card" class="hidden"></div><div id="packs"></div><div id="ships"></div></div>
 <footer>
@@ -109,7 +116,7 @@ const NO_OK = /^[A-Za-z0-9][A-Za-z0-9_.\-]{2,79}$/;
 const IDLE_MS = 6 * 3600 * 1000;
 
 /* 출입증: 이 기기 localStorage, 마지막 사용 뒤 6시간 */
-let AUTH = null;
+let AUTH = null, lastStage = '';
 (function () {
   const h = new URLSearchParams(location.hash.slice(1));
   if (h.get('t')) {
@@ -184,6 +191,7 @@ function koVoice() {
   const vs = speechSynthesis.getVoices().filter(v => /^ko/i.test(v.lang));
   const fem = /female|여성|여자|yuna|sora|heami|sunhi|sun-hi|jimin|seoyeon|yuri|standard-a|standard-b|wavenet-a|wavenet-b|neural2-a/i;
   const male = /\bmale|남성|남자|minjun|injoon|hyunsu|bongjin|gookmin|standard-c|standard-d|wavenet-c|wavenet-d|neural2-c/i;
+  vs.sort((a, b) => b.localService - a.localService);   // 기기 안 목소리가 먼저(인터넷 목소리는 늦게 시작함)
   return vs.find(v => fem.test(v.name)) || vs.find(v => !male.test(v.name)) || vs[0] || null;
 }
 if ('speechSynthesis' in window) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices(); }
@@ -203,11 +211,19 @@ function sayText(tpl, d) {
 }
 // 음성은 출고(수령자·운임)와 잘못 찍음(이미 출고·취소 주문)만. 나머지는 설정의 신호음.
 const BAD_SAY = {shipped: '이미 출고', canceled: '취소된 주문', none: '없는 번호'};
+// 돌려주는 값 = 소리가 나는 시간(초). 이 탭이 아직 소리를 못 내면 -1 (작업 화면 탭이 대신 냄)
+function canSound() { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); } catch (_) { return false; } return ac.state === 'running'; }
 function announce(d) {
-  if (BAD_SAY[d.stage]) { const n = beep('bad'); setTimeout(() => speak(BAD_SAY[d.stage]), n * 1000 + 80); return; }
-  const k = d.stage, snd = CFG[k + 'Sound']; if (snd === 'none') return;
+  if (!canSound()) {
+    if (navigator.vibrate) navigator.vibrate(BAD_SAY[d.stage] ? [90, 60, 90] : 50);
+    if (d.stage !== 'pick' && tellApp({type: 'scan-sound', stage: d.stage, no: d.pickingNo, left: d.waitItems})) return -1;
+    if (d.stage === 'pick') return -1;
+  }
+  if (BAD_SAY[d.stage]) { const n = beep('bad'); setTimeout(() => speak(BAD_SAY[d.stage]), Math.min(n * 1000, 250)); return n; }
+  const k = d.stage, snd = CFG[k + 'Sound']; if (snd === 'none') return 0;
   const n = beep(k);   // 단계 신호음 먼저 (단계를 소리로 바로 구분)
-  if (snd === 'voice') { const txt = sayText(CFG[k + 'Text'], d); setTimeout(() => speak(txt), n * 1000 + 80); }
+  if (snd === 'voice') { const txt = sayText(CFG[k + 'Text'], d); setTimeout(() => speak(txt), Math.min(n * 1000, 200)); }   // 신호음이 끝나기 전에 말하기 시작 (12/17)
+  return snd === 'voice' ? Math.max(n, 1.6) : n;
 }
 
 /* 화면 */
@@ -215,18 +231,18 @@ const STAGE = {pick: '피킹', pack: '패킹 대기', ship: '출고 대기', shi
 function say(t, bad) { $('msg').textContent = t; $('msg').classList.toggle('bad', !!bad); }
 function appLink(extra) { return ret + '?screen=app' + (extra || ''); }
 // 웹앱 탭이 새 탭으로 이 스캐너를 열었으면(opener) 알리고 이 탭을 닫아 바로 돌아감. 아니면 웹앱 주소로 이동
-function toApp(msg) {
+function toApp(msg, wait) {   // wait = 닫기 전에 기다릴 시간(초). 바로 닫으면 신호음이 끊겨 안 들렸음 (12/17)
   try {
     if (window.opener && !window.opener.closed) {
       window.opener.postMessage(msg, '*');
-      leaving = true; stop(); window.close();
-      setTimeout(() => { leaving = false; if (!document.hidden) start(); say('이 탭을 닫으면 작업 화면으로 돌아갑니다.'); }, 800);   // 닫히지 않은 경우
+      leaving = true; stop(); const ms = Math.round((wait || 0) * 1000); setTimeout(() => window.close(), ms);
+      setTimeout(() => { leaving = false; if (!document.hidden) start(); say('이 탭을 닫으면 작업 화면으로 돌아갑니다.'); }, ms + 800);   // 닫히지 않은 경우
       return true;
     }
   } catch (_) {}
   return false;
 }
-function tellApp(msg) { try { if (window.opener && !window.opener.closed) window.opener.postMessage(msg, '*'); } catch (_) {} }
+function tellApp(msg) { try { if (window.opener && !window.opener.closed) { window.opener.postMessage(msg, '*'); return true; } } catch (_) {} return false; }
 function openLink(no) { return ret ? appLink('&qr=' + encodeURIComponent(no) + '&src=open') : '#'; }
 let CUR = null, leaving = false;   // 피킹·끝난 건 카드
 const PACK = [];                   // 패킹 대기로 찍은 건 (찍은 순서)
@@ -281,7 +297,7 @@ function packGroups() {
 function renderPacks() {
   const el = $('packs'), gs = packGroups();
   if (!gs.length) { el.innerHTML = ''; return; }
-  el.innerHTML = '<div class="sec">패킹: 받는 곳별로 자동으로 나눔 (' + PACK.length + '건 · ' + gs.length + '곳)</div>' + gs.map((g, gi) => { const d = g.rows[0];
+  el.innerHTML = '<div class="sec pack">패킹할 건 ' + PACK.length + '건 · 받는 곳 ' + gs.length + '곳</div>' + gs.map((g, gi) => { const d = g.rows[0];
     return '<div class="grp"><h3>' + esc(d.recipient || '-') + ' <small class="ad">' + esc(d.shipMethod || '') + '</small></h3>' +
       '<div class="ad">' + esc(d.address || '') + '</div>' +
       '<div class="nos">' + g.rows.map(r => '<span>' + esc(r.pickingNo) + (r.lines && r.lines.some(i => i.cancelAfterPrint) ? ' ⚠' : '') +
@@ -296,7 +312,7 @@ function renderShips() {
   const el = $('ships');
   if (!SHIP.length) { el.innerHTML = ''; return; }
   const d0 = SHIP[0], s0 = d0.shipment || {};
-  el.innerHTML = '<div class="sec">출고: 실물 확인 뒤 완료 (' + SHIP.length + '건)</div>' +
+  el.innerHTML = '<div class="sec ship">출고할 건 ' + SHIP.length + '건 · 실물 확인 뒤 완료</div>' +
     '<div class="card"><div class="no">방금 찍은 건 · ' + esc(s0.packingNo) + '</div><h2>' + esc(d0.recipient || '-') + '</h2>' + freightBig(s0) +
       '<dl class="kv">' + kv('배송', d0.shipMethod) + kv('주문자', d0.orderer) + kv('배송지', d0.address) + '</dl>' +
       (d0.requestNote ? '<div class="band info">요청사항: ' + esc(d0.requestNote) + '</div>' : '') +
@@ -308,6 +324,13 @@ function renderShips() {
     '<button data-act="shipclear">출고 목록 비우기</button></div></div>';
 }
 function renderAll() { renderCard(); renderPacks(); renderShips(); }
+// 방금 찍은 건의 업무를 색 띠로. 섞어 찍으면 방금 찍은 업무의 목록이 위로 옴
+function stageBand(stage, sub) {
+  const el = $('stage'), cls = {pick: 'pick', pack: 'pack', ship: 'ship'}[stage] || 'bad'; lastStage = stage;
+  el.className = cls; el.innerHTML = esc({pick: '피킹', pack: '패킹', ship: '출고'}[stage] || STAGE[stage] || stage) + '<small>' + esc(sub || '') + '</small>';
+  $('card').style.order = 0; $('packs').style.order = stage === 'pack' ? 1 : 2; $('ships').style.order = stage === 'ship' ? 1 : 2;
+}
+function bandOff() { if (!CUR && !PACK.length && !SHIP.length) $('stage').className = 'hidden'; else if (lastStage === 'pack' && !PACK.length && SHIP.length) stageBand('ship', SHIP.length + '건 · 실물 확인 뒤 "출고 완료"'); else if (lastStage === 'ship' && !SHIP.length && PACK.length) stageBand('pack', PACK.length + '건 · 아래에서 패킹'); else if (lastStage === 'pack' && !PACK.length || lastStage === 'ship' && !SHIP.length) $('stage').className = 'hidden'; }
 
 /* QR 처리 */
 let lastCode = '', lastAt = 0, working = false;
@@ -337,29 +360,32 @@ async function found(text) {
   if (PACK.some(d => d.pickingNo === no)) { beep('bad'); say(no + ' 은(는) 이미 패킹 목록에 있습니다.', true); return; }
   if (working) return;
   working = true; say(no + ' 확인 중…');
+  if (!lastStage || lastStage === 'pick') tellApp({type: 'scan-hint', no: no});   // 피킹이면 바로 열 수 있게 작업 화면이 미리 받아 둠
   try {
     const d = await rpc('app_qr', {p_picking_no: no});
     rpc('app_scan_log', {p_picking_no: d.pickingNo, p_stage: d.stage, p_mode: 'single'}).catch(() => {});
     if (d.stage === 'ship' && SHIP.some(x => x.shipment.packingNo === d.shipment.packingNo)) {
       beep('bad'); say(d.shipment.packingNo + ' (' + d.recipient + ') 은(는) 이미 출고 목록에 있습니다.', true); return;
     }
-    announce(d);
+    const heard = announce(d);
     if (d.stage === 'pack') {
       if (PACK.length >= 100) { beep('bad'); say('패킹 목록은 100건까지입니다. 먼저 패킹하세요.', true); return; }
       PACK.push(d); CUR = null;
       const g = packGroups().find(x => x.key === d.groupKey);
+      stageBand('pack', PACK.length + '건째 · 계속 찍거나 아래에서 패킹');
       say('패킹 ' + PACK.length + '건째: ' + (d.recipient || '') + ' 묶음 ' + g.rows.length + '건' + (g.more.length ? ' · 같은 받는 곳 ' + g.more.length + '건 더 있음' : '') + ' · 다음 QR');
     } else if (d.stage === 'ship') {
       SHIP.unshift(d); CUR = null;
+      stageBand('ship', SHIP.length + '건째 · 실물 확인 뒤 "출고 완료"');
       say('출고 ' + SHIP.length + '건째: ' + (d.recipient || '') + ' · 실물 확인 뒤 "출고 완료"');
     } else if (d.stage === 'pick') {
       // 피킹: 사진과 현물을 대조하며 하나씩 체크하도록 작업 화면의 주문별 피킹 세부로 바로 이동
-      say(no + ' 피킹 화면을 여는 중… (몇 초 걸립니다)');
-      if (toApp({type: 'scan-open', no: no})) return;
+      stageBand('pick', '피킹 화면을 여는 중…'); say(no + ' 피킹 화면을 여는 중…');
+      if (toApp({type: 'scan-open', no: no, stage: 'pick', left: d.waitItems, heard: heard >= 0}, Math.min(Math.max(heard, 0), 2))) return;
       if (ret) { leaving = true; stop(); location.replace(openLink(no)); return; }
       CUR = d;
     } else {
-      CUR = d;
+      CUR = d; stageBand(d.stage, d.stage === 'none' ? '인쇄물을 확인하세요' : '처리할 것이 없습니다');
       say(d.stage === 'pick' ? (d.myWait ? '집은 뒤 "내 몫 다 집음"을 누르세요.' : '내 담당 품목이 없습니다. 도울 때만 아래 버튼.') :
         d.stage === 'none' ? no + ' 을(를) 찾지 못했습니다.' : STAGE[d.stage] + ' — 처리할 것이 없습니다.', BAD_SAY[d.stage] ? true : false);
     }
@@ -374,12 +400,12 @@ $('panel').addEventListener('click', async e => {
   if (o) { leaving = true; stop(); say('작업 화면을 여는 중… (몇 초 걸립니다)'); }
   const b = e.target.closest('button'); if (!b) return;
   const ds = b.dataset;
-  if (ds.pdel) { const i = PACK.findIndex(d => d.pickingNo === ds.pdel); if (i >= 0) PACK.splice(i, 1); renderPacks(); return; }
-  if (ds.sdel) { SHIP.splice(Number(ds.sdel), 1); renderShips(); return; }
+  if (ds.pdel) { const i = PACK.findIndex(d => d.pickingNo === ds.pdel); if (i >= 0) PACK.splice(i, 1); renderPacks(); bandOff(); return; }
+  if (ds.sdel) { SHIP.splice(Number(ds.sdel), 1); renderShips(); bandOff(); return; }
   const act = ds.act;
   if (act === 'say') { unlock(); speak(sayText(CFG.shipText, SHIP[0])); return; }
-  if (act === 'packclear') { PACK.length = 0; renderPacks(); say('패킹 목록을 비웠습니다.'); return; }
-  if (act === 'shipclear') { SHIP.length = 0; renderShips(); say('출고 목록을 비웠습니다.'); return; }
+  if (act === 'packclear') { PACK.length = 0; renderPacks(); bandOff(); say('패킹 목록을 비웠습니다.'); return; }
+  if (act === 'shipclear') { SHIP.length = 0; renderShips(); bandOff(); say('출고 목록을 비웠습니다.'); return; }
   try {
     if (act === 'mine' || act === 'all') {
       const n = act === 'mine' ? CUR.myWait : CUR.waitItems;
@@ -399,7 +425,7 @@ $('panel').addEventListener('click', async e => {
       const out = [];
       for (const g of use) { const r = await rpc('app_pack_create', {p_picking_nos: g.rows.map(d => d.pickingNo)}); out.push(...r.created.map(x => x.packingNo)); }
       for (let i = PACK.length - 1; i >= 0; i--) if (nos.includes(PACK[i].pickingNo)) PACK.splice(i, 1);
-      tone('ok'); say('패킹번호 ' + out.join(', ')); tellApp({type: 'scan-changed'}); renderPacks();
+      tone('ok'); say(nos.length + '건을 ' + out.length + '박스로 패킹했습니다. 다음 QR을 찍으세요.'); tellApp({type: 'scan-changed'}); renderPacks(); bandOff();
     } else if (ds.ship != null || act === 'shipall') {
       const use = act === 'shipall' ? SHIP.slice() : [SHIP[Number(ds.ship)]];
       const pks = use.map(d => d.shipment.packingNo);
@@ -407,7 +433,7 @@ $('panel').addEventListener('click', async e => {
       b.disabled = true;
       await rpc('app_ship_close', {p_packing_nos: pks, p_close: true});
       for (let i = SHIP.length - 1; i >= 0; i--) if (pks.includes(SHIP[i].shipment.packingNo)) SHIP.splice(i, 1);
-      tone('ok'); say(pks.length + '건 출고 완료했습니다.'); tellApp({type: 'scan-changed'}); renderShips();
+      tone('ok'); say(pks.length + '건 출고 완료했습니다.'); tellApp({type: 'scan-changed'}); renderShips(); bandOff();
     }
   } catch (err) { b.disabled = false; beep('bad'); say(err.message, true); }
 });
@@ -444,7 +470,7 @@ async function start() {
   const tick = async now => {
     if (!stream) return;
     raf = requestAnimationFrame(tick);
-    if (busy || now - last < 200 || v.readyState < 2 || !v.videoWidth) return;
+    if (busy || now - last < 120 || v.readyState < 2 || !v.videoWidth) return;
     last = now; busy = true;
     try { const t = await read(v); if (t) await found(t); } catch (_) {}
     busy = false;
