@@ -80,6 +80,11 @@
   .panel { display: flex; flex-direction: column; }
   .sec.pack { border-left: 6px solid #3b82f6; color: #bfdbfe; font-size: 15px; padding: 6px 12px; margin-top: 8px; } .sec.ship { border-left: 6px solid #10b981; color: #a7f3d0; font-size: 15px; padding: 6px 12px; margin-top: 8px; }
   .hidden { display: none !important; }
+  /* 번호로 찾기 (12/20): QR이 안 읽힐 때 */
+  #find { padding: 10px 12px; background: #27272a; display: flex; flex-direction: column; gap: 6px; }
+  #find p { margin: 0; font-size: 13px; color: var(--sub); }
+  #find .row2 input { flex: 2; height: 48px; border-radius: 10px; border: 2px solid var(--accent); padding: 0 10px; font: inherit; font-size: 18px; font-weight: 800; background: #fff; color: #18181b; min-width: 0; }
+  #find .row2 button { height: 48px; }
 </style>
 </head>
 <body>
@@ -91,8 +96,11 @@
 <div id="stage" class="hidden" role="status"></div>
 <div id="msg">카메라를 켜는 중…</div>
 <div class="panel" id="panel"><div id="card" class="hidden"></div><div id="packs"></div><div id="ships"></div></div>
+<div id="find" class="hidden"><p>주문서 맨 위 제목(피킹 KR-…)이나 QR 바로 아래에 적힌 번호를 넣으세요.</p>
+  <div class="row2"><input id="fno" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="피킹넘버"><button id="fgo">찾기</button></div></div>
 <footer>
   <a class="btn" id="back" href="#">← 작업 화면으로</a>
+  <button id="fbtn">번호로 찾기</button>
   <button id="retry" class="hidden">카메라 다시 켜기</button>
 </footer>
 <script src="jsqr.js"></script>
@@ -344,6 +352,17 @@ function pickNo(text) {
   } catch (_) {}
   return NO_OK.test(text) ? text : '';
 }
+// 번호로 찾기 (12/20): 오늘 날짜 앞부분을 미리 넣어 두고 끝 번호만 고치게
+function findOpen() {
+  const box = $('find'); box.classList.toggle('hidden');
+  if (box.classList.contains('hidden')) return;
+  const t = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, '');
+  const i = $('fno'); if (!i.value) i.value = 'KR-' + t + '-'; i.focus(); i.setSelectionRange(i.value.length, i.value.length);
+}
+function findGo() {
+  const v = $('fno').value.trim().toUpperCase(); if (!v) return;
+  lastCode = ''; found(v); $('fno').value = ''; $('find').classList.add('hidden');
+}
 async function found(text) {
   const now = Date.now();
   if (text === lastCode && now - lastAt < 3000) return;   // 같은 QR을 계속 비추는 중
@@ -480,6 +499,9 @@ async function start() {
 let torchOn = false;
 $('torch').onclick = async () => { try { torchOn = !torchOn; await stream.getVideoTracks()[0].applyConstraints({advanced: [{torch: torchOn}]}); } catch (_) {} };
 $('retry').onclick = start;
+$('fbtn').onclick = findOpen;
+$('fgo').onclick = findGo;
+$('fno').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) findGo(); });
 $('snd').onclick = unlock;
 $('back').onclick = e => { e.preventDefault(); if (toApp({type: 'scan-back'})) return; leaving = true; stop(); say('작업 화면을 여는 중… (몇 초 걸립니다)'); if (ret) location.replace(appLink('')); else history.back(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else if (!stream && !leaving) start(); });
