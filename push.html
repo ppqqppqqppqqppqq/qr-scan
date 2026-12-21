@@ -7,6 +7,10 @@
 <meta name="robots" content="noindex">
 <title>새 주문 알림</title>
 <link rel="icon" href="icon.svg">
+<link rel="manifest" href="push.webmanifest">
+<link rel="apple-touch-icon" href="push-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="새 주문 알림">
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; background: #f4f4f5; color: #18181b; font: 16px/1.5 system-ui, 'Malgun Gothic', sans-serif; word-break: keep-all; }
@@ -21,6 +25,8 @@
   button.main { background: #f59e0b; border-color: #f59e0b; font-size: 18px; }
   button:disabled { opacity: .5; } [hidden] { display: none !important; }
   ul { margin: 6px 0 0; padding-left: 20px; }
+  ol { margin: 10px 0 0; padding-left: 24px; } ol li { margin-bottom: 12px; font-weight: 700; } ol .m { font-weight: 400; }
+  #paste { width: 100%; height: 50px; margin-top: 8px; padding: 0 12px; border: 2px solid #d4d4d8; border-radius: 12px; font: inherit; }
 </style>
 </head>
 <body>
@@ -29,6 +35,12 @@
   <div class="box">
     <p id="st">확인하는 중…</p>
     <div class="m" id="who"></div>
+    <ol id="ios" hidden>
+      <li><button id="copy">등록 글자 복사</button><span class="m">30분 안에 한 번만 쓸 수 있습니다.</span></li>
+      <li>공유 버튼(네모에서 위로 화살표) → "홈 화면에 추가"<br><span class="m">공유 버튼은 사파리 아래쪽이나 주소창 옆 "…" 안에 있습니다. "웹 앱으로 열기"가 보이면 켜 두세요.</span></li>
+      <li>홈 화면에 생긴 "새 주문 알림"을 열고 "복사한 글자 붙여넣기"를 누르세요.<br><span class="m">"이 기기에서 알림 받기"가 바로 보이면 그것을 누르면 됩니다.</span></li>
+    </ol>
+    <div id="pbox" hidden><button class="main" id="pgo">복사한 글자 붙여넣기</button><input id="paste" placeholder="안 되면 여기를 길게 눌러 붙여넣기" aria-label="등록 글자" autocomplete="off"></div>
     <button class="main" id="on" hidden>이 기기에서 알림 받기</button>
     <button id="try" hidden>시험 알림 보내기</button>
     <button id="off" hidden>이 기기 알림 끄기</button>
@@ -51,11 +63,13 @@
 const $ = id => document.getElementById(id);
 const RET_OK = /^https:\/\/script\.google\.com\/(a\/[\w.-]+\/)?macros\/s\/[\w-]{20,}\/(exec|dev)$/;
 const go = new URLSearchParams(location.search).get('go');
-let A = null, REG = null, INFO = null;
+let A = null, REG = null, INFO = null, P = null;   // P = 아이폰 홈 화면 앱: {c 등록 글자, u, k, r, x, pub}
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+const HOME = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 const refOf = u => (/^https:\/\/([a-z0-9]+)\.supabase\.co$/.exec(u) || [])[1] || '';
 const say = (t, bad) => { $('msg').textContent = t || ''; $('msg').classList.toggle('bad', !!bad); };
-async function rpc(name, args) {
-  const r = await fetch(A.u + '/rest/v1/rpc/' + name, {method: 'POST', headers: {apikey: A.k, 'Content-Type': 'application/json'}, body: JSON.stringify(Object.assign({p_token: A.t}, args || {}))});
+async function rpc(name, args, bare) {   // bare = 출입증 없이(아이폰 홈 화면 앱)
+  const r = await fetch(A.u + '/rest/v1/rpc/' + name, {method: 'POST', headers: {apikey: A.k, 'Content-Type': 'application/json'}, body: JSON.stringify(Object.assign(bare ? {} : {p_token: A.t}, args || {}))});
   const b = await r.json().catch(() => null);
   if (!r.ok) { const m = b && b.message || 'HTTP ' + r.status; throw new Error(/SESSION_EXPIRED/.test(m) ? '로그인 시간이 지났습니다. 유상주문관리 앱에서 다시 열어 주세요.' : m); }
   return b;
@@ -63,8 +77,8 @@ async function rpc(name, args) {
 const u8 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 const same = (a, b) => { a = new Uint8Array(a || 0); return a.length === b.length && a.every((v, i) => v === b[i]); };
 function device() {
-  const ua = navigator.userAgent, os = /Android/.test(ua) ? '안드로이드' : /Windows/.test(ua) ? 'PC' : /Mac/.test(ua) ? 'Mac' : '기타';
-  return os + ' · ' + (/SamsungBrowser/.test(ua) ? '삼성 인터넷' : /Edg/.test(ua) ? '엣지' : /Firefox/.test(ua) ? '파이어폭스' : /Chrome/.test(ua) ? '크롬' : '브라우저');
+  const ua = navigator.userAgent, os = IOS ? '아이폰' : /Android/.test(ua) ? '안드로이드' : /Windows/.test(ua) ? 'PC' : /Mac/.test(ua) ? 'Mac' : '기타';
+  return os + ' · ' + (/SamsungBrowser/.test(ua) ? '삼성 인터넷' : /Edg/.test(ua) ? '엣지' : /Firefox/.test(ua) ? '파이어폭스' : /Chrome/.test(ua) ? '크롬' : IOS ? '홈 화면 앱' : '브라우저');
 }
 async function active(reg) {   // 서비스워커가 준비될 때까지 (이 페이지는 그 범위 밖이라 ready 를 못 씀)
   const w = reg.installing || reg.waiting || reg.active;
@@ -75,7 +89,53 @@ function show(sub) {
   $('st').textContent = sub ? '이 기기에서 알림을 받고 있습니다' : '이 기기는 아직 알림을 받지 않습니다';
   $('who').textContent = INFO.name + '님 · 등록된 기기 ' + INFO.devices + '대' + (INFO.on ? '' : ' · 아직 "새 주문 알림 받을 사람"으로 지정되지 않아 시험 알림만 옵니다. 관리자에게 설정을 요청하세요.');
 }
+// ===== 아이폰: 홈 화면 앱에서만 푸시가 됨. 사파리와 저장 공간이 달라 등록 글자를 붙여 넣어 이음 =====
+const pack = o => btoa(JSON.stringify(o)), unpack = t => { try { const o = JSON.parse(atob(String(t).trim())); return refOf(o.u) && /^[0-9a-f]{32}$/.test(o.c) && o.pub && o.k ? o : null; } catch (_) { return null; } };
+async function anon(name, args) { A = {u: P.u, k: P.k}; return rpc(name, args, true); }
+async function iosSafari() {   // 사파리: 등록 글자 만들기
+  INFO = await rpc('app_push_info');
+  if (!INFO.ready) { $('st').textContent = '아직 준비 중입니다'; say('알림 서버가 켜지지 않았습니다.'); return; }
+  const text = pack({c: (await rpc('app_push_code')).code, u: A.u, k: A.k, r: localStorage.getItem('pushRet:' + refOf(A.u)) || '', x: A.x, pub: INFO.pub});
+  $('st').textContent = '아이폰은 세 단계로 등록합니다'; $('who').textContent = INFO.name + '님'; $('ios').hidden = false;
+  history.replaceState(null, '', location.pathname + '#p=' + encodeURIComponent(text));   // 홈 화면 앱이 이 주소를 이어받으면 붙여넣기 없이 바로 됨
+  $('copy').onclick = async () => { try { await navigator.clipboard.writeText(text); say('복사했습니다. 이제 홈 화면에 추가하세요.'); } catch (_) {   // 복사 권한이 막힌 경우: 예전 방식
+      const i = document.createElement('textarea'); i.value = text; i.readOnly = true; i.style.cssText = 'position:fixed;top:0;opacity:0'; document.body.appendChild(i); i.select(); i.setSelectionRange(0, text.length);
+      const ok = document.execCommand('copy'); i.remove(); say(ok ? '복사했습니다. 이제 홈 화면에 추가하세요.' : '복사하지 못했습니다. 다시 눌러 주세요.', !ok); } };
+}
+async function iosReady() {   // 홈 화면 앱: 글자를 받은 상태
+  $('pbox').hidden = true; $('tb').hidden = !P.x;
+  REG = await navigator.serviceWorker.register('push-sw.js', {scope: 'p/' + refOf(P.u) + '/'});
+  const sub = await REG.pushManager.getSubscription(); let i = null;
+  if (sub) { const j = sub.toJSON(); i = await anon('app_push_dev', {p_endpoint: j.endpoint, p_auth: j.keys.auth, p_act: 'info'}); }
+  if (i && !i.gone) { INFO = i; show(sub); return; }
+  if (!P.c) { iosAsk('이 기기는 등록되어 있지 않습니다'); return; }
+  $('st').textContent = '한 번만 더 누르면 됩니다'; $('on').hidden = false;
+}
+function iosAsk(t) { $('st').textContent = t; $('pbox').hidden = false; $('on').hidden = $('off').hidden = $('try').hidden = true; }
+async function iosHome() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) { $('st').textContent = '이 아이폰은 알림을 받을 수 없습니다'; say('설정 → 일반 → 소프트웨어 업데이트에서 iOS 16.4 이상으로 올려 주세요.'); return; }
+  try { P = JSON.parse(localStorage.getItem('pushIos') || 'null'); } catch (_) { P = null; }
+  if (!P) P = unpack(new URLSearchParams(location.hash.slice(1)).get('p'));
+  history.replaceState(null, '', location.pathname);
+  const take = t => { const o = unpack(t); if (!o) { say('등록 글자가 아닙니다. 사파리에서 "등록 글자 복사"를 다시 눌러 주세요.', true); return; } P = o; say(''); iosReady().catch(e => say(e.message, true)); };
+  $('pgo').onclick = async () => { try { take(await navigator.clipboard.readText()); } catch (_) { say('아래 칸을 길게 눌러 붙여 넣어 주세요.', true); } };
+  $('paste').oninput = e => { if (e.target.value.length > 40) { take(e.target.value); e.target.value = ''; } };
+  if (P) await iosReady(); else iosAsk('등록 글자를 붙여 넣어 주세요');
+}
+async function iosOn() {
+  if (await Notification.requestPermission() !== 'granted') throw new Error('알림이 막혀 있습니다. 아이폰 설정 → 알림 → "새 주문 알림"에서 허용해 주세요.');
+  await active(REG);
+  const old = await REG.pushManager.getSubscription(); if (old) await old.unsubscribe();
+  const sub = await REG.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: u8(P.pub)});
+  try { INFO = await anon('app_push_pair', {p_code: P.c, p_sub: sub.toJSON(), p_device: device()}); }
+  catch (err) { await sub.unsubscribe(); P = null; iosAsk('등록 글자를 다시 붙여 넣어 주세요'); throw err; }
+  P.c = ''; localStorage.setItem('pushIos', JSON.stringify(P)); if (RET_OK.test(P.r)) localStorage.setItem('pushRet:' + refOf(P.u), P.r);
+  show(sub); say('켰습니다. "시험 알림 보내기"로 확인해 보세요.');
+}
+async function iosAct(act) { const j = (await REG.pushManager.getSubscription()).toJSON(); return anon('app_push_dev', {p_endpoint: j.endpoint, p_auth: j.keys.auth, p_act: act}); }
+
 async function init() {
+  if (IOS && HOME) { try { await iosHome(); } catch (err) { $('st').textContent = '확인하지 못했습니다'; say(err.message, true); } return; }
   const h = new URLSearchParams(location.hash.slice(1));
   if (h.get('t')) {
     A = {t: h.get('t'), u: (h.get('u') || '').replace(/\/+$/, ''), k: h.get('k') || '', x: h.get('x') === '1'};
@@ -86,7 +146,7 @@ async function init() {
   const stop = (t, m) => { $('st').textContent = t; say(m); };
   if (!A) return stop('앱에서 열어 주세요', '유상주문관리 앱 → 내 프로필(오른쪽 위 동그라미) → "앱을 닫아도 알림 받기"를 누르세요.');
   $('tb').hidden = !A.x;
-  if (/iPhone|iPad/.test(navigator.userAgent)) return stop('아이폰은 아직 쓸 수 없습니다', '아이폰은 따로 준비가 필요합니다. 안드로이드 휴대폰이나 PC에서 등록해 주세요.');
+  if (IOS) { try { await iosSafari(); } catch (err) { stop('확인하지 못했습니다', err.message); } return; }
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return stop('이 브라우저는 알림을 받을 수 없습니다', '크롬이나 삼성 인터넷으로 앱을 열어 다시 해 주세요.');
   try {
     INFO = await rpc('app_push_info');
@@ -100,6 +160,7 @@ async function init() {
 }
 const run = (id, f) => { $(id).onclick = async () => { $(id).disabled = true; say('처리하는 중…'); try { await f(); } catch (err) { say(err.message, true); } finally { $(id).disabled = false; } }; };
 run('on', async () => {
+  if (P) return iosOn();
   const p = await Notification.requestPermission();
   if (p !== 'granted') throw new Error('알림이 막혀 있습니다. 주소창 왼쪽 자물쇠 → 권한 → 알림 → 허용으로 바꾼 뒤 다시 누르세요.');
   await active(REG);
@@ -108,11 +169,12 @@ run('on', async () => {
   INFO = await rpc('app_push_sub', {p_sub: sub.toJSON(), p_device: device()}); show(sub); say('켰습니다. "시험 알림 보내기"로 확인해 보세요.');
 });
 run('off', async () => {
+  if (P) { await iosAct('off'); await (await REG.pushManager.getSubscription()).unsubscribe(); localStorage.removeItem('pushIos'); P = null; iosAsk('껐습니다'); say('다시 받으려면 앱에서 새 등록 글자를 복사해 붙여 넣으세요.'); return; }
   const sub = await REG.pushManager.getSubscription();
   if (sub) { const e = sub.endpoint; await sub.unsubscribe(); INFO = await rpc('app_push_unsub', {p_endpoint: e}); }
   show(null); say('껐습니다.');
 });
-run('try', async () => { const r = await rpc('app_push_test'); if (!r.sent) throw new Error('알림 서버를 부르지 못했습니다.'); say('보냈습니다. 화면을 꺼 두고 몇 초 기다려 보세요.'); });
+run('try', async () => { const r = P ? await iosAct('test') : await rpc('app_push_test'); if (!r.sent) throw new Error('알림 서버를 부르지 못했습니다.'); say('보냈습니다. 화면을 꺼 두고 몇 초 기다려 보세요.'); });
 if (go != null) {   // 알림을 누름 → 앱으로
   const r = localStorage.getItem('pushRet:' + go) || '';
   if (RET_OK.test(r)) location.replace(r + '?screen=app'); else init();
