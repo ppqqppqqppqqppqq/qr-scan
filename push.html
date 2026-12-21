@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>새 주문 알림</title>
+<link rel="icon" href="icon.svg">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f4f4f5; color: #18181b; font: 16px/1.5 system-ui, 'Malgun Gothic', sans-serif; word-break: keep-all; }
+  header { background: #18181b; color: #fff; padding: 14px 18px; font-size: 19px; font-weight: 800; }
+  header span { background: #f59e0b; color: #1c1917; font-size: 13px; border-radius: 6px; padding: 2px 8px; margin-left: 6px; }
+  main { max-width: 520px; margin: 0 auto; padding: 16px; }
+  .box { background: #fff; border-radius: 14px; padding: 18px; margin-bottom: 12px; }
+  #st { font-size: 21px; font-weight: 800; margin: 0 0 6px; }
+  .m { color: #52525b; font-size: 14px; }
+  #msg { font-weight: 700; margin-top: 10px; min-height: 1.5em; } #msg.bad { color: #b91c1c; }
+  button { display: block; width: 100%; min-height: 54px; margin-top: 10px; border: 2px solid #d4d4d8; border-radius: 12px; background: #fff; font: inherit; font-weight: 800; cursor: pointer; }
+  button.main { background: #f59e0b; border-color: #f59e0b; font-size: 18px; }
+  button:disabled { opacity: .5; } [hidden] { display: none !important; }
+  ul { margin: 6px 0 0; padding-left: 20px; }
+</style>
+</head>
+<body>
+<header>새 주문 알림<span id="tb" hidden>테스트</span></header>
+<main>
+  <div class="box">
+    <p id="st">확인하는 중…</p>
+    <div class="m" id="who"></div>
+    <button class="main" id="on" hidden>이 기기에서 알림 받기</button>
+    <button id="try" hidden>시험 알림 보내기</button>
+    <button id="off" hidden>이 기기 알림 끄기</button>
+    <div id="msg" role="status"></div>
+  </div>
+  <div class="box m">
+    <b>알아 두세요</b>
+    <ul>
+      <li>앱을 닫아 두거나 휴대폰 화면이 꺼져 있어도 알림이 옵니다.</li>
+      <li>소리·진동은 휴대폰의 상태(소리·진동·무음)를 따릅니다.</li>
+      <li>알림에는 건수만 나옵니다. 고객 이름은 보내지 않습니다.</li>
+      <li>내가 등록한 주문은 알리지 않습니다.</li>
+    </ul>
+  </div>
+</main>
+<script>
+'use strict';
+/* 부르는 법: push.html#t=<출입증>&u=<Supabase 주소>&k=<공개 키>&x=1(테스트)&r=<웹앱 주소>. # 뒤는 서버로 보내지지 않고 주소창에서도 바로 지움.
+ * 테스트앱과 운영앱을 한 기기에서 따로 등록할 수 있게 프로젝트마다 서비스워커 범위(p/<프로젝트>/)를 나눔 */
+const $ = id => document.getElementById(id);
+const RET_OK = /^https:\/\/script\.google\.com\/(a\/[\w.-]+\/)?macros\/s\/[\w-]{20,}\/(exec|dev)$/;
+const go = new URLSearchParams(location.search).get('go');
+let A = null, REG = null, INFO = null;
+const refOf = u => (/^https:\/\/([a-z0-9]+)\.supabase\.co$/.exec(u) || [])[1] || '';
+const say = (t, bad) => { $('msg').textContent = t || ''; $('msg').classList.toggle('bad', !!bad); };
+async function rpc(name, args) {
+  const r = await fetch(A.u + '/rest/v1/rpc/' + name, {method: 'POST', headers: {apikey: A.k, 'Content-Type': 'application/json'}, body: JSON.stringify(Object.assign({p_token: A.t}, args || {}))});
+  const b = await r.json().catch(() => null);
+  if (!r.ok) { const m = b && b.message || 'HTTP ' + r.status; throw new Error(/SESSION_EXPIRED/.test(m) ? '로그인 시간이 지났습니다. 유상주문관리 앱에서 다시 열어 주세요.' : m); }
+  return b;
+}
+const u8 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const same = (a, b) => { a = new Uint8Array(a || 0); return a.length === b.length && a.every((v, i) => v === b[i]); };
+function device() {
+  const ua = navigator.userAgent, os = /Android/.test(ua) ? '안드로이드' : /Windows/.test(ua) ? 'PC' : /Mac/.test(ua) ? 'Mac' : '기타';
+  return os + ' · ' + (/SamsungBrowser/.test(ua) ? '삼성 인터넷' : /Edg/.test(ua) ? '엣지' : /Firefox/.test(ua) ? '파이어폭스' : /Chrome/.test(ua) ? '크롬' : '브라우저');
+}
+async function active(reg) {   // 서비스워커가 준비될 때까지 (이 페이지는 그 범위 밖이라 ready 를 못 씀)
+  const w = reg.installing || reg.waiting || reg.active;
+  if (!reg.active) await new Promise((ok, no) => { const f = () => { if (w.state === 'activated') ok(); else if (w.state === 'redundant') no(new Error('알림 준비에 실패했습니다. 다시 눌러 주세요.')); }; w.addEventListener('statechange', f); f(); });
+}
+function show(sub) {
+  $('on').hidden = !!sub; $('off').hidden = !sub; $('try').hidden = !sub;
+  $('st').textContent = sub ? '이 기기에서 알림을 받고 있습니다' : '이 기기는 아직 알림을 받지 않습니다';
+  $('who').textContent = INFO.name + '님 · 등록된 기기 ' + INFO.devices + '대' + (INFO.on ? '' : ' · 아직 "새 주문 알림 받을 사람"으로 지정되지 않아 시험 알림만 옵니다. 관리자에게 설정을 요청하세요.');
+}
+async function init() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('t')) {
+    A = {t: h.get('t'), u: (h.get('u') || '').replace(/\/+$/, ''), k: h.get('k') || '', x: h.get('x') === '1'};
+    const ref = refOf(A.u), r = h.get('r') || '';
+    history.replaceState(null, '', location.pathname);
+    if (!ref) A = null; else if (RET_OK.test(r)) localStorage.setItem('pushRet:' + ref, r);
+  }
+  const stop = (t, m) => { $('st').textContent = t; say(m); };
+  if (!A) return stop('앱에서 열어 주세요', '유상주문관리 앱 → 내 프로필(오른쪽 위 동그라미) → "앱을 닫아도 알림 받기"를 누르세요.');
+  $('tb').hidden = !A.x;
+  if (/iPhone|iPad/.test(navigator.userAgent)) return stop('아이폰은 아직 쓸 수 없습니다', '아이폰은 따로 준비가 필요합니다. 안드로이드 휴대폰이나 PC에서 등록해 주세요.');
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return stop('이 브라우저는 알림을 받을 수 없습니다', '크롬이나 삼성 인터넷으로 앱을 열어 다시 해 주세요.');
+  try {
+    INFO = await rpc('app_push_info');
+    if (!INFO.ready) return stop('아직 준비 중입니다', '알림 서버가 켜지지 않았습니다.');
+    REG = await navigator.serviceWorker.register('push-sw.js', {scope: 'p/' + refOf(A.u) + '/'});
+    let sub = await REG.pushManager.getSubscription();
+    if (sub && !same(sub.options.applicationServerKey, u8(INFO.pub))) { await sub.unsubscribe(); sub = null; }   // 서명 열쇠가 바뀐 예전 등록
+    if (sub) INFO = await rpc('app_push_sub', {p_sub: sub.toJSON(), p_device: device()});   // 다른 사람이 쓰던 기기면 지금 사람으로 바뀜
+    show(sub);
+  } catch (err) { stop('확인하지 못했습니다', err.message); }
+}
+const run = (id, f) => { $(id).onclick = async () => { $(id).disabled = true; say('처리하는 중…'); try { await f(); } catch (err) { say(err.message, true); } finally { $(id).disabled = false; } }; };
+run('on', async () => {
+  const p = await Notification.requestPermission();
+  if (p !== 'granted') throw new Error('알림이 막혀 있습니다. 주소창 왼쪽 자물쇠 → 권한 → 알림 → 허용으로 바꾼 뒤 다시 누르세요.');
+  await active(REG);
+  let sub; try { sub = await REG.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: u8(INFO.pub)}); }
+  catch (err) { throw new Error('알림 서비스에 연결하지 못했습니다. 시크릿 창이면 일반 창에서 해 주세요. (' + err.message + ')'); }
+  INFO = await rpc('app_push_sub', {p_sub: sub.toJSON(), p_device: device()}); show(sub); say('켰습니다. "시험 알림 보내기"로 확인해 보세요.');
+});
+run('off', async () => {
+  const sub = await REG.pushManager.getSubscription();
+  if (sub) { const e = sub.endpoint; await sub.unsubscribe(); INFO = await rpc('app_push_unsub', {p_endpoint: e}); }
+  show(null); say('껐습니다.');
+});
+run('try', async () => { const r = await rpc('app_push_test'); if (!r.sent) throw new Error('알림 서버를 부르지 못했습니다.'); say('보냈습니다. 화면을 꺼 두고 몇 초 기다려 보세요.'); });
+if (go != null) {   // 알림을 누름 → 앱으로
+  const r = localStorage.getItem('pushRet:' + go) || '';
+  if (RET_OK.test(r)) location.replace(r + '?screen=app'); else init();
+} else init();
+</script>
+</body>
+</html>
