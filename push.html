@@ -80,6 +80,10 @@ function device() {
   const ua = navigator.userAgent, os = IOS ? '아이폰' : /Android/.test(ua) ? '안드로이드' : /Windows/.test(ua) ? 'PC' : /Mac/.test(ua) ? 'Mac' : '기타';
   return os + ' · ' + (/SamsungBrowser/.test(ua) ? '삼성 인터넷' : /Edg/.test(ua) ? '엣지' : /Firefox/.test(ua) ? '파이어폭스' : /Chrome/.test(ua) ? '크롬' : IOS ? '홈 화면 앱' : '브라우저');
 }
+// 기기 번호: 브라우저가 알림 주소를 새로 만들어도 서버가 같은 기기로 알아보게 함 (12/21, 안드로이드 파이어폭스)
+function devId() { let d = localStorage.getItem('pushDev'); if (!/^[0-9a-f]{32}$/.test(d || '')) { d = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''); localStorage.setItem('pushDev', d); } return d; }
+const subJson = sub => Object.assign(sub.toJSON(), {dev: devId()});
+const onKey = () => 'pushOn:' + refOf(A.u);
 async function active(reg) {   // 서비스워커가 준비될 때까지 (이 페이지는 그 범위 밖이라 ready 를 못 씀)
   const w = reg.installing || reg.waiting || reg.active;
   if (!reg.active) await new Promise((ok, no) => { const f = () => { if (w.state === 'activated') ok(); else if (w.state === 'redundant') no(new Error('알림 준비에 실패했습니다. 다시 눌러 주세요.')); }; w.addEventListener('statechange', f); f(); });
@@ -127,7 +131,7 @@ async function iosOn() {
   await active(REG);
   const old = await REG.pushManager.getSubscription(); if (old) await old.unsubscribe();
   const sub = await REG.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: u8(P.pub)});
-  try { INFO = await anon('app_push_pair', {p_code: P.c, p_sub: sub.toJSON(), p_device: device()}); }
+  try { INFO = await anon('app_push_pair', {p_code: P.c, p_sub: subJson(sub), p_device: device()}); }
   catch (err) { await sub.unsubscribe(); P = null; iosAsk('등록 글자를 다시 붙여 넣어 주세요'); throw err; }
   P.c = ''; localStorage.setItem('pushIos', JSON.stringify(P)); if (RET_OK.test(P.r)) localStorage.setItem('pushRet:' + refOf(P.u), P.r);
   show(sub); say('켰습니다. "시험 알림 보내기"로 확인해 보세요.');
@@ -153,8 +157,13 @@ async function init() {
     if (!INFO.ready) return stop('아직 준비 중입니다', '알림 서버가 켜지지 않았습니다.');
     REG = await navigator.serviceWorker.register('push-sw.js', {scope: 'p/' + refOf(A.u) + '/'});
     let sub = await REG.pushManager.getSubscription();
-    if (sub && !same(sub.options.applicationServerKey, u8(INFO.pub))) { await sub.unsubscribe(); sub = null; }   // 서명 열쇠가 바뀐 예전 등록
-    if (sub) INFO = await rpc('app_push_sub', {p_sub: sub.toJSON(), p_device: device()});   // 다른 사람이 쓰던 기기면 지금 사람으로 바뀜
+    const ak = sub && sub.options && sub.options.applicationServerKey;   // 열쇠를 알려 주지 않는 브라우저는 그대로 씀
+    if (ak && !same(ak, u8(INFO.pub))) { await sub.unsubscribe(); sub = null; }   // 서명 열쇠가 바뀐 예전 등록
+    if (!sub && localStorage.getItem(onKey()) && Notification.permission === 'granted') {   // 켜 둔 기기인데 브라우저가 등록을 잊음 → 다시 묻지 않고 이어 줌
+      try { await active(REG); sub = await REG.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: u8(INFO.pub)}); } catch (_) {}
+    }
+    if (sub) localStorage.setItem(onKey(), '1');
+    if (sub) INFO = await rpc('app_push_sub', {p_sub: subJson(sub), p_device: device()});   // 다른 사람이 쓰던 기기면 지금 사람으로 바뀜
     show(sub);
   } catch (err) { stop('확인하지 못했습니다', err.message); }
 }
@@ -166,10 +175,11 @@ run('on', async () => {
   await active(REG);
   let sub; try { sub = await REG.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: u8(INFO.pub)}); }
   catch (err) { throw new Error('알림 서비스에 연결하지 못했습니다. 시크릿 창이면 일반 창에서 해 주세요. (' + err.message + ')'); }
-  INFO = await rpc('app_push_sub', {p_sub: sub.toJSON(), p_device: device()}); show(sub); say('켰습니다. "시험 알림 보내기"로 확인해 보세요.');
+  INFO = await rpc('app_push_sub', {p_sub: subJson(sub), p_device: device()}); localStorage.setItem(onKey(), '1'); show(sub); say('켰습니다. "시험 알림 보내기"로 확인해 보세요.');
 });
 run('off', async () => {
   if (P) { await iosAct('off'); await (await REG.pushManager.getSubscription()).unsubscribe(); localStorage.removeItem('pushIos'); P = null; iosAsk('껐습니다'); say('다시 받으려면 앱에서 새 등록 글자를 복사해 붙여 넣으세요.'); return; }
+  localStorage.removeItem(onKey());
   const sub = await REG.pushManager.getSubscription();
   if (sub) { const e = sub.endpoint; await sub.unsubscribe(); INFO = await rpc('app_push_unsub', {p_endpoint: e}); }
   show(null); say('껐습니다.');
