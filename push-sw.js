@@ -6,7 +6,7 @@ self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data.json(); } catch (_) {}
   e.waitUntil(self.registration.showNotification(d.title || '새 주문', {
-    body: d.body || '유상주문관리에서 확인하세요.', icon: 'icon.svg', tag: 'new-order', renotify: true, timestamp: Date.now()
+    body: d.body || '특장유상주문관리에서 확인하세요.', icon: 'icon.svg', tag: 'new-order', renotify: true, timestamp: Date.now()
   }));
 });
 self.addEventListener('notificationclick', e => {

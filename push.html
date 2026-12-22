@@ -71,7 +71,7 @@ const say = (t, bad) => { $('msg').textContent = t || ''; $('msg').classList.tog
 async function rpc(name, args, bare) {   // bare = 출입증 없이(아이폰 홈 화면 앱)
   const r = await fetch(A.u + '/rest/v1/rpc/' + name, {method: 'POST', headers: {apikey: A.k, 'Content-Type': 'application/json'}, body: JSON.stringify(Object.assign(bare ? {} : {p_token: A.t}, args || {}))});
   const b = await r.json().catch(() => null);
-  if (!r.ok) { const m = b && b.message || 'HTTP ' + r.status; throw new Error(/SESSION_EXPIRED/.test(m) ? '로그인 시간이 지났습니다. 유상주문관리 앱에서 다시 열어 주세요.' : m); }
+  if (!r.ok) { const m = b && b.message || 'HTTP ' + r.status; throw new Error(/SESSION_EXPIRED/.test(m) ? '로그인 시간이 지났습니다. 특장유상주문관리 앱에서 다시 열어 주세요.' : m); }
   return b;
 }
 const u8 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -148,7 +148,7 @@ async function init() {
     if (!ref) A = null; else if (RET_OK.test(r)) localStorage.setItem('pushRet:' + ref, r);
   }
   const stop = (t, m) => { $('st').textContent = t; say(m); };
-  if (!A) return stop('앱에서 열어 주세요', '유상주문관리 앱 → 내 프로필(오른쪽 위 동그라미) → "앱을 닫아도 알림 받기"를 누르세요.');
+  if (!A) return stop('앱에서 열어 주세요', '특장유상주문관리 앱 → 내 프로필(오른쪽 위 동그라미) → "앱을 닫아도 알림 받기"를 누르세요.');
   $('tb').hidden = !A.x;
   if (IOS) { try { await iosSafari(); } catch (err) { stop('확인하지 못했습니다', err.message); } return; }
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return stop('이 브라우저는 알림을 받을 수 없습니다', '크롬이나 삼성 인터넷으로 앱을 열어 다시 해 주세요.');

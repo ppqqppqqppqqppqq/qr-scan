@@ -1,5 +1,5 @@
 {
-  "name": "유상주문 QR 스캔",
+  "name": "특장유상주문 QR 스캔",
   "short_name": "QR 스캔",
   "start_url": "./",
   "scope": "./",
