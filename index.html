@@ -237,7 +237,7 @@ function sayText(tpl, d) {
   return String(tpl || '').replace(/\{(수령자|주문자|운임|피킹넘버|번호끝|배송방법|남은수|패킹번호)\}/g, (m, k) => val[k]);
 }
 // 음성은 출고(수령자·운임)와 잘못 찍음(이미 출고·취소 주문)만. 나머지는 설정의 신호음.
-const BAD_SAY = {shipped: '이미 출고', canceled: '취소된 주문', none: '없는 번호'};
+const BAD_SAY = {shipped: '이미 출고', canceled: '취소된 주문', none: '없는 번호', hold: '보류된 주문서'};
 // 돌려주는 값 = 소리가 나는 시간(초). 이 탭이 아직 소리를 못 내면 -1 (작업 화면 탭이 대신 냄)
 function canSound() { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); } catch (_) { return false; } return ac.state === 'running'; }
 function announce(d) {
@@ -391,7 +391,7 @@ function renderFreight() {
   if (!f) { el.innerHTML = ''; return; }
   const x = FR_ST[f.state];
   el.innerHTML = '<div class="card"><div class="no">배송라벨 · ' + esc(f.pickingNo) + '</div><h2>' + esc(f.recipient || '-') + '</h2><div class="big ' + (x[0] === 'bad' ? 'none' : x[0]) + '">' + esc(x[1]) + '</div>' +
-    (f.more ? '<div class="band warn">같은 고객의 남은 주문 ' + num(f.more) + '건 · 오늘 더 패킹하면 선불로 바뀔 수 있습니다</div>' : f.note && x[0] !== 'bad' ? '<div class="no">' + esc(f.note) + '</div>' : '') +
+    (f.note && x[0] !== 'bad' ? '<div class="no">' + esc(f.note) + '</div>' : '') +
     '<div class="row2"><button data-act="frsay">🔊 다시 듣기</button>' + (f.state === 'none' ? '' : '<button data-act="frgo">처리 현황 보기</button>') + '</div></div>';
 }
 async function freight(no) {
@@ -439,7 +439,7 @@ async function found(text) {
       beep('bad'); say(d.shipment.packingNo + ' (' + d.recipient + ') 은(는) 이미 출고 목록에 있습니다.', true); return;
     }
     if (d.stage === 'pick' && d.hold) {   // 보류 (12/20): 피킹 화면으로 가지 않고 알림
-      CUR = null; beep('bad'); stageBand('hold', d.hold.reason + ' · 담당자 추가 확인 필요');
+      CUR = null; announce({stage: 'hold', pickingNo: no}); stageBand('hold', d.hold.reason + ' · 담당자 추가 확인 필요');
       say(no + ' 은(는) 보류된 주문서입니다 (' + d.hold.reason + ((d.hold.items || []).length ? ' · 문제 부품 ' + d.hold.items.map(x => x.partNo).join(', ') : '') + (d.hold.note ? ': ' + d.hold.note : '') + '). 담당자 추가 확인 후 이어서 피킹합니다.', true); return;
     }
     const heard = announce(d);
