@@ -105,7 +105,7 @@
 <div class="cam"><video id="v" playsinline muted autoplay></video><div class="frame" id="frame"></div><button id="snd" class="hidden">🔊 화면을 한 번 누르면 소리가 켜집니다</button></div>
 <div id="stage" class="hidden" role="status"></div>
 <div id="msg">카메라를 켜는 중…</div>
-<div class="panel" id="panel"><div id="card" class="hidden"></div><div id="packs"></div><div id="ships"></div></div>
+<div class="panel" id="panel"><div id="freight"></div><div id="card" class="hidden"></div><div id="packs"></div><div id="ships"></div></div>
 <div id="find" class="hidden"><p>주문서 맨 위 제목(피킹 KR-…)이나 QR 바로 아래에 적힌 번호를 넣으세요.</p>
   <div class="row2"><input id="fno" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="피킹넘버"><button id="fgo">찾기</button></div></div>
 <div id="ask" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="askm"><div><div id="askm"></div><div class="row2"><button id="askn">아니요</button><button id="asky" class="main">예</button></div></div></div>
@@ -382,11 +382,42 @@ function findGo() {
   const v = $('fno').value.trim().toUpperCase(); if (!v) return;
   lastCode = ''; found(v); $('fno').value = ''; $('find').classList.add('hidden');
 }
+/* 배송라벨 QR (12/22): F:피킹넘버 → 처리는 하지 않고 운임만 알려 줌. 카메라는 그대로 켜 두어 다음 박스를 바로 찍음 */
+let FR = null;
+const FR_ST = {pre: ['pre', '선불'], post: ['post', '착불'], wait: ['none', '운임 미정'], check: ['none', '운임 미정'], shipped: ['bad', '이미 출고됨'], canceled: ['bad', '취소된 주문'], none: ['bad', '없는 번호']};
+function freightNo(text) { const m = /^F:(.+)$/i.exec(String(text || '').trim()); return m && NO_OK.test(m[1]) ? m[1].toUpperCase() : ''; }
+function renderFreight() {
+  const el = $('freight'), f = FR;
+  if (!f) { el.innerHTML = ''; return; }
+  const x = FR_ST[f.state];
+  el.innerHTML = '<div class="card"><div class="no">배송라벨 · ' + esc(f.pickingNo) + '</div><h2>' + esc(f.recipient || '-') + '</h2><div class="big ' + (x[0] === 'bad' ? 'none' : x[0]) + '">' + esc(x[1]) + '</div>' +
+    (f.more ? '<div class="band warn">같은 고객의 남은 주문 ' + num(f.more) + '건 · 오늘 더 패킹하면 선불로 바뀔 수 있습니다</div>' : f.note && x[0] !== 'bad' ? '<div class="no">' + esc(f.note) + '</div>' : '') +
+    '<div class="row2"><button data-act="frsay">🔊 다시 듣기</button>' + (f.state === 'none' ? '' : '<button data-act="frgo">처리 현황 보기</button>') + '</div></div>';
+}
+async function freight(no) {
+  if (!AUTH) { beep('bad'); say('작업 화면에서 로그인한 뒤 QR 스캔 버튼을 누르세요.', true); return; }
+  if (working) return;
+  working = true; say(no + ' 운임 확인 중…');
+  try {
+    const f = FR = await rpc('app_freight_qr', {p_picking_no: no}), bad = FR_ST[f.state][0] === 'bad';
+    if (canSound()) { const n = tone(bad ? 'bad' : FR_ST[f.state][0] === 'none' ? 'low' : CFG.shipBeep || DEF_BEEP.ship); setTimeout(() => speak(f.say), Math.min(n * 1000, 250)); }
+    else { if (navigator.vibrate) navigator.vibrate(bad ? [90, 60, 90] : 50); tellApp({type: 'scan-sound', stage: 'freight', no: f.pickingNo}); }
+    CUR = null; renderCard(); renderFreight(); $('panel').scrollTop = 0;
+    $('stage').className = bad ? 'bad' : 'ship'; $('stage').innerHTML = '운임 확인<small>다음 박스의 배송라벨을 비추세요</small>';
+    say(f.say, bad);
+  } catch (err) { beep('bad'); say(/app_freight_qr/.test(err.message) ? '이 앱에는 아직 배송라벨 운임 확인 기능이 없습니다.' : err.message, true); }
+  finally { working = false; }
+}
 async function found(text) {
   if (asking) return;   // 확인창이 떠 있는 동안은 읽지 않음
   const now = Date.now();
   if (text === lastCode && now - lastAt < 3000) return;   // 같은 QR을 계속 비추는 중
   lastCode = text; lastAt = now;
+  const fno = freightNo(text);
+  if (fno) {
+    $('frame').classList.add('hit'); setTimeout(() => $('frame').classList.remove('hit'), 400);
+    await freight(fno); return;
+  }
   const no = pickNo(text);
   if (!no) { beep('bad'); say('유상발송 주문서 QR이 아닙니다.', true); return; }
   $('frame').classList.add('hit'); setTimeout(() => $('frame').classList.remove('hit'), 400);
@@ -398,6 +429,7 @@ async function found(text) {
   if (CUR && CUR.pickingNo === no) return;
   if (PACK.some(d => d.pickingNo === no)) { beep('bad'); say(no + ' 은(는) 이미 패킹 목록에 있습니다.', true); return; }
   if (working) return;
+  if (FR) { FR = null; renderFreight(); bandOff(); }
   working = true; say(no + ' 확인 중…');
   if (!lastStage || lastStage === 'pick') tellApp({type: 'scan-hint', no: no});   // 피킹이면 바로 열 수 있게 작업 화면이 미리 받아 둠
   try {
@@ -446,6 +478,8 @@ $('panel').addEventListener('click', async e => {
   if (ds.pdel) { const i = PACK.findIndex(d => d.pickingNo === ds.pdel); if (i >= 0) PACK.splice(i, 1); renderPacks(); bandOff(); return; }
   if (ds.sdel) { SHIP.splice(Number(ds.sdel), 1); renderShips(); bandOff(); return; }
   const act = ds.act;
+  if (act === 'frsay') { unlock(); speak(FR.say); return; }
+  if (act === 'frgo') { const n = FR.pickingNo; lastCode = ''; found(n); return; }
   if (act === 'say') { unlock(); speak(sayText(CFG.shipText, SHIP[0])); return; }
   if (act === 'packclear') { PACK.length = 0; renderPacks(); bandOff(); say('패킹 목록을 비웠습니다.'); return; }
   if (act === 'shipclear') { SHIP.length = 0; renderShips(); bandOff(); say('출고 목록을 비웠습니다.'); return; }
