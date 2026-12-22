@@ -79,6 +79,16 @@
   #stage.pick { background: #f59e0b; color: #18181b; } #stage.pack { background: #1d4ed8; } #stage.ship { background: #047857; } #stage.bad { background: #b91c1c; }
   .panel { display: flex; flex-direction: column; }
   .sec.pack { border-left: 6px solid #3b82f6; color: #bfdbfe; font-size: 15px; padding: 6px 12px; margin-top: 8px; } .sec.ship { border-left: 6px solid #10b981; color: #a7f3d0; font-size: 15px; padding: 6px 12px; margin-top: 8px; }
+  /* 12/22 버튼 글자가 카드 밖으로 나가던 것 */
+  #list li button, .lines .row2 > *, .grp button { white-space: nowrap; }
+  .lines li .row2 > * { flex: 0 0 auto; padding: 0 14px; }
+  .lines li > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .row2 > *, .acts > * { min-width: 0; line-height: 1.25; }
+  /* 확인창 (12/22): 브라우저 확인창은 사이트 주소가 같이 나와서 화면 안의 창으로 */
+  #ask { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.65); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  #ask > div { width: min(420px, 100%); max-height: 86vh; overflow: auto; background: #fff; color: #18181b; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+  #askm { white-space: pre-line; font-size: 18px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+  #ask .row2 button { height: 54px; font-size: 17px; } #askn { background: #e4e4e7; color: #18181b; }
   .hidden { display: none !important; }
   /* 번호로 찾기 (12/20): QR이 안 읽힐 때 */
   #find { padding: 10px 12px; background: #27272a; display: flex; flex-direction: column; gap: 6px; }
@@ -98,6 +108,7 @@
 <div class="panel" id="panel"><div id="card" class="hidden"></div><div id="packs"></div><div id="ships"></div></div>
 <div id="find" class="hidden"><p>주문서 맨 위 제목(피킹 KR-…)이나 QR 바로 아래에 적힌 번호를 넣으세요.</p>
   <div class="row2"><input id="fno" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="피킹넘버"><button id="fgo">찾기</button></div></div>
+<div id="ask" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="askm"><div><div id="askm"></div><div class="row2"><button id="askn">아니요</button><button id="asky" class="main">예</button></div></div></div>
 <footer>
   <a class="btn" id="back" href="#">← 작업 화면으로</a>
   <button id="fbtn">번호로 찾기</button>
@@ -120,6 +131,14 @@ const q = new URLSearchParams(location.search);
 const RET_OK = /^https:\/\/script\.google\.com\/(a\/[\w.-]+\/)?macros\/s\/[\w-]{20,}\/(exec|dev)$/;
 let ret = q.get('return') || localStorage.getItem('scanReturn') || '';
 if (!RET_OK.test(ret)) ret = ''; else localStorage.setItem('scanReturn', ret);
+let asking = false;
+function ask(msg, yes) {
+  return new Promise(res => {
+    asking = true; $('askm').textContent = msg; $('asky').textContent = yes; $('ask').classList.remove('hidden'); $('asky').focus();
+    const done = v => { asking = false; $('ask').classList.add('hidden'); $('asky').onclick = $('askn').onclick = null; res(v); };
+    $('asky').onclick = () => done(true); $('askn').onclick = () => done(false);
+  });
+}
 const NO_OK = /^[A-Za-z0-9][A-Za-z0-9_.\-]{2,79}$/;
 const IDLE_MS = 6 * 3600 * 1000;
 
@@ -364,6 +383,7 @@ function findGo() {
   lastCode = ''; found(v); $('fno').value = ''; $('find').classList.add('hidden');
 }
 async function found(text) {
+  if (asking) return;   // 확인창이 떠 있는 동안은 읽지 않음
   const now = Date.now();
   if (text === lastCode && now - lastAt < 3000) return;   // 같은 QR을 계속 비추는 중
   lastCode = text; lastAt = now;
@@ -432,7 +452,7 @@ $('panel').addEventListener('click', async e => {
   try {
     if (act === 'mine' || act === 'all') {
       const n = act === 'mine' ? CUR.myWait : CUR.waitItems;
-      if (act === 'all' && !confirm('다른 담당 몫까지 남은 ' + n + '줄을 모두 집은 것으로 할까요?\n실제로 집었는지 확인하세요.')) return;
+      if (act === 'all' && !await ask('다른 담당 몫까지 남은 ' + n + '줄을 모두 집은 것으로 할까요?\n실제로 집었는지 확인하세요.', '모두 집음')) return;
       b.disabled = true;
       const r = await rpc('app_pick_portion', {p_picking_no: CUR.pickingNo, p_all: act === 'all'});
       CUR = r.qr; tone('ok'); tellApp({type: 'scan-changed'});
@@ -443,7 +463,7 @@ $('panel').addEventListener('click', async e => {
     } else if (ds.pack != null || act === 'packall') {
       const gs = packGroups(), use = act === 'packall' ? gs : [gs[Number(ds.pack)]];
       const nos = [].concat(...use.map(g => g.rows.map(d => d.pickingNo)));
-      if (!confirm(use.length + '박스(' + nos.length + '건)를 패킹 완료로 할까요?\n' + use.map(g => (g.rows[0].recipient || '-') + ': ' + g.rows.length + '건').join('\n'))) return;
+      if (!await ask(use.length + '박스(' + nos.length + '건)를 패킹 완료로 할까요?\n' + use.map(g => (g.rows[0].recipient || '-') + ': ' + g.rows.length + '건').join('\n'), '패킹 완료')) return;
       b.disabled = true;
       const out = [];
       for (const g of use) { const r = await rpc('app_pack_create', {p_picking_nos: g.rows.map(d => d.pickingNo)}); out.push(...r.created.map(x => x.packingNo)); }
@@ -452,7 +472,7 @@ $('panel').addEventListener('click', async e => {
     } else if (ds.ship != null || act === 'shipall') {
       const use = act === 'shipall' ? SHIP.slice() : [SHIP[Number(ds.ship)]];
       const pks = use.map(d => d.shipment.packingNo);
-      if (!confirm(pks.length + '건을 출고 완료로 할까요?\n' + use.map(d => (d.recipient || '-') + ' · ' + (FR_SAY[d.shipment.freight] || d.shipment.freight || '운임 미정')).join('\n'))) return;
+      if (!await ask(pks.length + '건을 출고 완료로 할까요?\n' + use.map(d => (d.recipient || '-') + ' · ' + (FR_SAY[d.shipment.freight] || d.shipment.freight || '운임 미정')).join('\n'), '출고 완료')) return;
       b.disabled = true;
       await rpc('app_ship_close', {p_packing_nos: pks, p_close: true});
       for (let i = SHIP.length - 1; i >= 0; i--) if (pks.includes(SHIP[i].shipment.packingNo)) SHIP.splice(i, 1);
