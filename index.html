@@ -128,7 +128,7 @@ const $ = id => document.getElementById(id);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const num = v => v == null || v === '' ? '' : Number(v).toLocaleString('ko-KR');
 const q = new URLSearchParams(location.search);
-const RET_OK = /^https:\/\/script\.google\.com\/(a\/[\w.-]+\/)?macros\/s\/[\w-]{20,}\/(exec|dev)$/;
+const RET_OK = /^https:\/\/(script\.google\.com\/(a\/[\w.-]+\/)?macros\/s\/[\w-]{20,}\/(exec|dev)|dyorder\.github\.io\/(test\/)?)$/;   // 앱 주소 또는 짧은 주소
 let ret = q.get('return') || localStorage.getItem('scanReturn') || '';
 if (!RET_OK.test(ret)) ret = ''; else localStorage.setItem('scanReturn', ret);
 let asking = false;
