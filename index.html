@@ -108,7 +108,7 @@
 <div class="cam"><video id="v" playsinline muted autoplay></video><div class="frame" id="frame"></div><button id="snd" class="hidden">🔊 화면을 한 번 누르면 소리가 켜집니다</button></div>
 <div id="stage" class="hidden" role="status"></div>
 <div id="msg">카메라를 켜는 중…</div>
-<div id="help" class="hidden"><b>아직 못 읽었습니다</b><p>QR에서 한 뼘(15~20cm)쯤 떼고, 그늘지지 않게 잠깐 멈춰 비추세요. 바짝 대면 초점이 맞지 않습니다.</p>
+<div id="help" class="hidden"><b>아직 못 읽었습니다</b><p>QR이 네모 안에 들어오게 하고, 그늘지지 않게 잠깐 멈춰 비추세요. 그래도 안 되면 아래 "사진으로 읽기"를 누르세요.</p>
   <div class="row2"><button id="hpic" class="main">사진으로 읽기</button><button id="hcam" class="hidden">다른 카메라</button></div><small id="hinfo"></small><input type="file" id="pic" accept="image/*" capture="environment" class="hidden"></div>
 <div class="panel" id="panel"><div id="freight"></div><div id="card" class="hidden"></div><div id="packs"></div><div id="ships"></div></div>
 <div id="find" class="hidden"><p>주문서 맨 위 제목(피킹 KR-…)이나 QR 바로 아래에 적힌 번호를 넣으세요.</p>
@@ -250,7 +250,7 @@ function announce(d) {
   if (!canSound()) {
     if (navigator.vibrate) navigator.vibrate(BAD_SAY[d.stage] ? [90, 60, 90] : 50);
     if (d.stage !== 'pick' && tellApp({type: 'scan-sound', stage: d.stage, no: d.pickingNo, left: d.waitItems})) return -1;
-    if (d.stage === 'pick') return -1;
+    if (d.stage === 'pick' && linked()) return -1;   // 끊겨 있으면 대신 내 줄 화면이 없으니 여기서 냄 (12/24)
   }
   if (BAD_SAY[d.stage]) { const n = beep('bad'); setTimeout(() => speak(badSay(d)), Math.min(n * 1000, 250)); return n; }
   const k = d.stage, snd = CFG[k + 'Sound']; if (snd === 'none') return 0;
@@ -264,7 +264,10 @@ const STAGE = {hold: '보류 중', pick: '피킹', pack: '패킹 대기', ship: 
 function say(t, bad) { $('msg').textContent = t; $('msg').classList.toggle('bad', !!bad); }
 function appLink(extra) { return ret + '?screen=app' + (extra || ''); }
 // 웹앱 탭이 새 탭으로 이 스캐너를 열었으면(opener) 알리고 이 탭을 닫아 바로 돌아감. 아니면 웹앱 주소로 이동
+// 짧은 주소 화면이 이 스캐너를 앱 위에 겹쳐 띄움(휴대폰 크롬, 12/24): 알림은 그 화면을 거쳐 앱으로 가고, 닫으면 앱이 그대로 있음
+const PO = window.parent !== window && /^https:\/\/dyorder\.github\.io\//.test(ret) ? 'https://dyorder.github.io' : '';
 function toApp(msg, wait) {   // wait = 닫기 전에 기다릴 시간(초). 바로 닫으면 신호음이 끊겨 안 들렸음 (12/17)
+  if (PO) { window.parent.postMessage(msg, PO); leaving = true; stop(); window.parent.postMessage({type: 'scan-close', after: Math.round((wait || 0) * 1000) + 300}, PO); return true; }
   try {
     if (window.opener && !window.opener.closed) {
       window.opener.postMessage(msg, '*');
@@ -275,7 +278,9 @@ function toApp(msg, wait) {   // wait = 닫기 전에 기다릴 시간(초). 바
   } catch (_) {}
   return false;
 }
-function tellApp(msg) { try { if (window.opener && !window.opener.closed) { window.opener.postMessage(msg, '*'); return true; } } catch (_) {} return false; }
+// 작업 화면과 이어졌는지. 휴대폰 크롬의 새 탭은 끊겨 있었음(12/24 기록) → 앱을 처음부터 다시 열어야 해 느림
+function linked() { if (PO) return true; try { return !!(window.opener && !window.opener.closed); } catch (_) { return false; } }
+function tellApp(msg) { if (PO) { window.parent.postMessage(msg, PO); return true; } try { if (window.opener && !window.opener.closed) { window.opener.postMessage(msg, '*'); return true; } } catch (_) {} return false; }
 function openLink(no) { return ret ? appLink('&qr=' + encodeURIComponent(no) + '&src=open') : '#'; }
 let CUR = null, leaving = false;   // 피킹·끝난 건 카드
 const PACK = [];                   // 패킹 대기로 찍은 건 (찍은 순서)
@@ -430,6 +435,7 @@ async function found(text) {
   if (navigator.vibrate) navigator.vibrate(25);   // 읽었음을 바로 알림 (단계 소리는 확인 뒤)
   if (!AUTH) {   // 출입증 없음: 웹앱으로
     if (!ret) { say('작업 화면에서 로그인한 뒤 QR 스캔 버튼을 누르세요.', true); return; }
+    if (PO && toApp({type: 'scan-open', no: no})) return;   // 겹쳐 띄운 채 로그인이 풀림 → 앱이 이어받음
     beep('pick'); stop(); location.replace(appLink('&qr=' + encodeURIComponent(no) + '&src=scan')); return;
   }
   if (CUR && CUR.pickingNo === no) return;
@@ -463,7 +469,7 @@ async function found(text) {
       // 피킹: 사진과 현물을 대조하며 하나씩 체크하도록 작업 화면의 주문별 피킹 세부로 바로 이동
       stageBand('pick', '피킹 화면을 여는 중…'); say(no + ' 피킹 화면을 여는 중…');
       if (toApp({type: 'scan-open', no: no, stage: 'pick', left: d.waitItems, heard: heard >= 0}, Math.min(Math.max(heard, 0), 2))) return;
-      if (ret) { leaving = true; stop(); location.replace(openLink(no)); return; }
+      if (ret) { leaving = true; stop(); setTimeout(() => location.replace(openLink(no)), Math.min(Math.max(heard, 0), 2) * 1000); return; }   // 신호음이 끊기지 않게
       CUR = d;
     } else {
       CUR = d; stageBand(d.stage, d.stage === 'none' ? '인쇄물을 확인하세요' : '처리할 것이 없습니다');
@@ -524,7 +530,7 @@ $('panel').addEventListener('click', async e => {
 /* 카메라 */
 /* 12/24: 휴대폰에서 QR을 못 읽던 것. 가까이 대면 초점이 안 맞고, 떼면 칸이 너무 작아 못 읽었음
    → 카메라를 더 선명하게 받고, 떼고 비춰도 되게 확대, 가운데를 크기 바꿔 가며 읽음. 휴대폰 기본 읽기가 실패하면 다른 방식으로도 읽음. 그래도 안 되면 사진으로 */
-const VER = '1224-4';
+const VER = '1224-6';
 /* 브라우저가 옛 스캐너를 10분까지 보관해 고친 것이 안 보이는 일이 있어(12/24), 열 때 새 판이 있으면 한 번만 다시 엶 */
 fetch(location.pathname, {cache: 'no-cache'}).then(r => r.ok ? r.text() : '').then(h => {
   const n = (/const VER = '([\w-]+)'/.exec(h) || [])[1];
@@ -606,7 +612,7 @@ function waitLong(tr, cap) {
   if (s > 8000 &&  !CUR && !PACK.length && !SHIP.length) {
     $('help').classList.remove('hidden');
     const now = tr.getSettings ? tr.getSettings() : {}, k = cams.findIndex(c => c.deviceId === now.deviceId);
-    $('hinfo').textContent = VER + ' · ' + (FF ? '파이어폭스' : '크롬') + ' · 렌즈 ' + (k + 1) + '/' + cams.length + ' [' + String(tr.label || '').slice(0, 26) + '] ' + $('v').videoWidth + '×' + $('v').videoHeight + ' · 읽기 ' + (det ? '기본' : detBad >= 3 ? '기본 안 됨' : '기본 없음') + (window.jsQR ? '+보조' : '+보조 없음') +
+    $('hinfo').textContent = VER + ' · ' + (FF ? '파이어폭스' : '크롬') + ' · 작업 화면 ' + (PO ? '안에 띄움' : linked() ? '이어짐' : '끊김 ' + history.length) + ' · 렌즈 ' + (k + 1) + '/' + cams.length + ' [' + String(tr.label || '').slice(0, 26) + '] ' + $('v').videoWidth + '×' + $('v').videoHeight + ' · 읽기 ' + (det ? '기본' : detBad >= 3 ? '기본 안 됨' : '기본 없음') + (window.jsQR ? '+보조' : '+보조 없음') +
       ' · 초점 ' + ((cap.focusMode || []).join('/') || '모름');
   }
 }
@@ -663,6 +669,7 @@ $('back').onclick = e => { e.preventDefault(); if (toApp({type: 'scan-back'})) r
 document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else if (picWait) setTimeout(() => { if (picWait) { picWait = false; if (!stream) start(); } }, 2500); else if (!stream && !leaving && !picBusy) start(); });
 
 if (AUTH) {
+  if (PO) { canSound(); setTimeout(() => { if (canSound()) { unlocked = true; $('snd').classList.add('hidden'); } }, 700); }   // 앱에서 버튼을 눌러 띄웠으니 바로 소리를 낼 수 있음
   $('snd').classList.remove('hidden');
   rpc('app_scan_cfg').then(c => { CFG = Object.assign({}, CFG_DEF, c); }).catch(err => say(err.message, true));
 } else say(ret ? '로그인이 필요합니다. "← 작업 화면으로"를 눌러 로그인한 뒤 QR 스캔을 누르세요.' : '작업 화면의 QR 스캔 버튼으로 들어와야 합니다.', true);
