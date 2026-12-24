@@ -524,8 +524,15 @@ $('panel').addEventListener('click', async e => {
 /* 카메라 */
 /* 12/24: 휴대폰에서 QR을 못 읽던 것. 가까이 대면 초점이 안 맞고, 떼면 칸이 너무 작아 못 읽었음
    → 카메라를 더 선명하게 받고, 떼고 비춰도 되게 확대, 가운데를 크기 바꿔 가며 읽음. 휴대폰 기본 읽기가 실패하면 다른 방식으로도 읽음. 그래도 안 되면 사진으로 */
-const FF = /Firefox/.test(navigator.userAgent);   // 파이어폭스는 확대 기능이 없고 지금 방식으로 잘 읽음 (12/24)
-let stream = null, raf = 0, last = 0, busy = false, det = null, detBad = 0, turn = 0, t0 = 0, camId = localStorage.getItem('scanCam') || '', cams = [], zoomed = 0, tapAt = 0;
+const VER = '1224-4';
+/* 브라우저가 옛 스캐너를 10분까지 보관해 고친 것이 안 보이는 일이 있어(12/24), 열 때 새 판이 있으면 한 번만 다시 엶 */
+fetch(location.pathname, {cache: 'no-cache'}).then(r => r.ok ? r.text() : '').then(h => {
+  const n = (/const VER = '([\w-]+)'/.exec(h) || [])[1];
+  if (n && n !== VER && sessionStorage.getItem('scanVer') !== n && !CUR && !PACK.length && !SHIP.length) { sessionStorage.setItem('scanVer', n); fetch(location.href, {cache: 'reload'}).then(() => location.reload()); }
+}).catch(() => {});
+const FF = /Firefox/.test(navigator.userAgent);   // 파이어폭스는 카메라를 사람이 고르고 라벨도 잘 읽음 → 렌즈를 저절로 바꾸지 않음 (12/24)
+let stream = null, raf = 0, last = 0, busy = false, det = null, detBad = 0, turn = 0, t0 = 0, camId = localStorage.getItem('scanCam') || '', cams = [], camAt = 0, tried = 1;
+const badCams = new Set();
 function stop() { cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
 const CV = document.createElement('canvas'), CX = CV.getContext('2d', {willReadFrequently: true});
 // 그림의 가운데(짧은 변의 f배 정사각형, f=0이면 전체)를 긴 변 size로 줄여 읽음
@@ -538,19 +545,23 @@ function jsRead(src, W, H, f, size, ox, oy) {
   return r ? r.data : '';
 }
 const VIEWS = [[.8, 480], [.5, 480], [.35, 600], [.8, 640], [.5, 760], [0, 960], [.35, 420]];
+/* 크롬 기본 읽기(BarcodeDetector)는 기다리지 않고 옆에서 돌림 (12/24): 기다리면 그동안 보조 읽기가 멈춰 파이어폭스보다 훨씬 드물게 읽었음 */
+let detRun = false, detHit = '', detAt = 0;
+function detSide(v) {
+  if (!det || detRun) return; detRun = true; const my = stream;
+  Promise.race([det.detect(v), new Promise((_, no) => setTimeout(() => no(new Error('늦음')), 1500))])
+    .then(r => { if (my === stream && r.length && r[0].rawValue) { detHit = r[0].rawValue; detAt = Date.now(); } })
+    .catch(() => { if (++detBad >= 3) det = null; }).finally(() => { detRun = false; });
+}
 async function read(v) {
-  if (det) {
-    try {
-      const r = await Promise.race([det.detect(v), new Promise((_, no) => setTimeout(() => no(new Error('늦음')), 900))]);
-      if (r.length && r[0].rawValue) return r[0].rawValue;
-    } catch (_) { if (++detBad >= 3) det = null; }   // 이 휴대폰의 기본 읽기가 안 됨 → 다른 방식만
-    if (det && turn++ % 2) return '';                // 기본 읽기가 되는 휴대폰은 두 번에 한 번만 같이
-  }
+  detSide(v);
+  if (detHit) { const t = detHit; detHit = ''; if (Date.now() - detAt < 500) return t; }
   const p = VIEWS[(read.k = (read.k || 0) + 1) % VIEWS.length];
   return jsRead(v, v.videoWidth, v.videoHeight, p[0], p[1]);
 }
-async function start() {
-  $('retry').classList.add('hidden'); helpOff();
+async function start(auto) {   // auto: 렌즈를 저절로 바꾸는 중 (기다린 시간은 이어서 셈)
+  auto = auto === true;
+  $('retry').classList.add('hidden'); if (!auto) helpOff();
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { say('이 브라우저는 카메라를 쓸 수 없습니다. "사진으로 읽기"를 누르세요.', true); $('help').classList.remove('hidden'); return; }
   if ('BarcodeDetector' in window && !det && detBad < 3) {
     try { if ((await BarcodeDetector.getSupportedFormats()).includes('qr_code')) det = new BarcodeDetector({formats: ['qr_code']}); } catch (_) {}
@@ -558,9 +569,9 @@ async function start() {
   let got;
   try {
     const size = {width: {ideal: 1920}, height: {ideal: 1080}};
-    got = await navigator.mediaDevices.getUserMedia({audio: false, video: Object.assign(camId ? {deviceId: {exact: camId}} : {facingMode: {ideal: 'environment'}}, size, FF ? {} : {zoom: true})});   // 크롬은 zoom을 미리 청해야 확대를 쓸 수 있음
+    got = await navigator.mediaDevices.getUserMedia({audio: false, video: Object.assign(camId ? {deviceId: {exact: camId}} : {facingMode: {ideal: 'environment'}}, size)});
   } catch (err) {
-    if (camId) { camId = ''; localStorage.removeItem('scanCam'); return start(); }
+    if (camId) { badCams.add(camId); camId = ''; localStorage.removeItem('scanCam'); return start(auto); }   // 안 켜지는 렌즈는 이번에는 빼고 다시
     say(err && err.name === 'NotAllowedError' ? '카메라 권한이 막혀 있습니다. 주소창 왼쪽 자물쇠 → 카메라 → 허용으로 바꾼 뒤 "카메라 다시 켜기"를 누르세요.'
       : '카메라를 켜지 못했습니다: ' + (err && err.message || err), true);
     $('retry').classList.remove('hidden'); $('help').classList.remove('hidden'); return;
@@ -569,57 +580,57 @@ async function start() {
   const v = $('v'); v.srcObject = stream; v.play().catch(() => {});
   const tr = stream.getVideoTracks()[0]; let cap = {}; try { cap = tr.getCapabilities ? tr.getCapabilities() : {}; } catch (_) {}
   $('torch').classList.toggle('hidden', !cap.torch);
-  zoomed = 0; t0 = Date.now(); camList(); lens(tr, cap, FF ? 1 : 2);
-  if (AUTH && !CUR && !PACK.length && !SHIP.length) say('한 뼘(15~20cm) 떼고 비추세요. 네모보다 작게 보여도 읽습니다.');
+  focusOn(tr, cap); camAt = Date.now(); if (!auto) t0 = camAt;
+  await camList(); if (stream !== got) return;
+  if (!FF && !camId && cams.length > 1 && tr.getSettings().deviceId !== cams[0].deviceId) { camId = cams[0].deviceId; stop(); return start(auto); }   // 크롬이 광각 등 다른 렌즈를 잡으면 주 카메라(번호가 가장 앞)로
+  if (AUTH && !CUR && !PACK.length && !SHIP.length) say('QR을 네모 안에 비추세요. 작게 보여도 읽습니다.');
   const tick = async now => {
     if (stream !== got) return;
     raf = requestAnimationFrame(tick);
     if (busy || asking || now - last < 90 || v.readyState < 2 || !v.videoWidth) return;
     last = now; busy = true;
-    try { const t = await read(v); if (t) { t0 = Date.now(); helpOff(); if (camId) localStorage.setItem('scanCam', camId); await found(t); t0 = Date.now(); } else waitLong(tr, cap); } catch (_) {}
+    try { const t = await read(v); if (t) { t0 = Date.now(); helpOff(); if (t !== lastCode) camOk(tr); await found(t); t0 = Date.now(); } else waitLong(tr, cap); } catch (_) {}
     busy = false;
   };
   raf = requestAnimationFrame(tick);
 }
-/* 확대 (12/24): 네모에 맞추려고 바짝 대면 휴대폰 주 카메라는 초점이 안 맞음(라벨은 3cm까지 가까워짐).
-   처음부터 2배로 보여 저절로 떨어져 찍게 함. 카메라 확대가 안 되는 휴대폰은 화면만 2배로 보임(읽기는 원래 화면 가운데에서) */
-function lens(tr, cap, z) {
-  if (z === zoomed) return; zoomed = z;
-  const o = {}, real = cap.zoom && cap.zoom.max >= 2;
-  if ((cap.focusMode || []).includes('continuous')) o.focusMode = 'continuous';
-  if (real) o.zoom = Math.max(z, cap.zoom.min || 1);
-  $('v').style.transform = z > 1 && !real ? 'scale(' + z + ')' : '';
-  if (Object.keys(o).length) tr.applyConstraints({advanced: [o]}).catch(() => {});
-}
-// 못 읽고 있으면: 6초 2배 → 3초 원래 크기를 되풀이, 8초가 넘으면 다른 방법을 보여 줌
+function focusOn(tr, cap) { if ((cap.focusMode || []).includes('continuous')) tr.applyConstraints({advanced: [{focusMode: 'continuous'}]}).catch(() => {}); }
+/* 크롬 렌즈 (12/24): 렌즈가 여러 개인 휴대폰에서 크롬은 초점이 고정된 광각 렌즈를 잡기도 함 → 큰 QR만 읽히고 작은 라벨은 못 읽음.
+   못 읽고 있으면 4초마다 다음 뒤쪽 렌즈로 한 바퀴만 바꿔 보고, 읽힌 렌즈를 기억함. 세 번 넘게 읽은 렌즈면 저절로 바꾸지 않음 */
 function waitLong(tr, cap) {
   const s = Date.now() - t0;
-  if (!FF && Date.now() - tapAt > 3000) lens(tr, cap, s % 9000 < 6000 ? 2 : 1);
-  if (s > 8000 && $('help').classList.contains('hidden') && !CUR && !PACK.length && !SHIP.length) {
+  if (!FF && cams.length > 1 && tried < cams.length + 1 && Date.now() - camAt > 4000 && Number(localStorage.getItem('scanCamN') || 0) < 3) {
+    const i = cams.findIndex(c => c.deviceId === tr.getSettings().deviceId); tried++;
+    camId = cams[(i + 1) % cams.length].deviceId; say('다른 렌즈로 바꿔 읽는 중… 그대로 비추고 계세요.'); stop(); start(true); return;
+  }
+  if (s > 8000 &&  !CUR && !PACK.length && !SHIP.length) {
     $('help').classList.remove('hidden');
     const now = tr.getSettings ? tr.getSettings() : {}, k = cams.findIndex(c => c.deviceId === now.deviceId);
-    $('hinfo').textContent = (FF ? '파이어폭스' : '크롬 계열') + ' · 카메라 ' + $('v').videoWidth + '×' + $('v').videoHeight + ' (' + (k + 1) + '/' + cams.length + ') · 읽기 ' + (det ? '기본' : detBad >= 3 ? '기본 안 됨' : '기본 없음') + (window.jsQR ? '+보조' : '+보조 없음') +
-      ' · 확대 ' + (cap.zoom ? cap.zoom.min + '~' + cap.zoom.max : '없음') + ' · 초점 ' + ((cap.focusMode || []).join('/') || '모름');
+    $('hinfo').textContent = VER + ' · ' + (FF ? '파이어폭스' : '크롬') + ' · 렌즈 ' + (k + 1) + '/' + cams.length + ' [' + String(tr.label || '').slice(0, 26) + '] ' + $('v').videoWidth + '×' + $('v').videoHeight + ' · 읽기 ' + (det ? '기본' : detBad >= 3 ? '기본 안 됨' : '기본 없음') + (window.jsQR ? '+보조' : '+보조 없음') +
+      ' · 초점 ' + ((cap.focusMode || []).join('/') || '모름');
   }
 }
 // 화면을 누르면 그 자리에 초점을 다시 맞춤 (되는 휴대폰만)
 $('v').addEventListener('click', e => {
   const tr = stream && stream.getVideoTracks()[0]; let cap = {}; try { cap = tr.getCapabilities(); } catch (_) {}
   if (!tr || !(cap.focusMode || []).includes('single-shot')) return;
-  const r = $('v').getBoundingClientRect(), o = {focusMode: 'single-shot'}; tapAt = Date.now();
+  const r = $('v').getBoundingClientRect(), o = {focusMode: 'single-shot'}; 
   if (cap.pointsOfInterest) o.pointsOfInterest = [{x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height}];
-  if (cap.zoom && cap.zoom.max >= 2) o.zoom = Math.max(zoomed || 1, cap.zoom.min || 1);
   tr.applyConstraints({advanced: [o]}).catch(() => {}); say('초점을 다시 맞추는 중… 그대로 잠깐 멈추세요.');
-  setTimeout(() => { if (stream && stream.getVideoTracks()[0] === tr) { const z = zoomed; zoomed = 0; lens(tr, cap, z || 1); } }, 2500);
+  setTimeout(() => { if (stream && stream.getVideoTracks()[0] === tr) focusOn(tr, cap); }, 2500);
 });
+function camOk(tr) {   // 읽힌 렌즈 기억
+  if (FF) return; const id = tr.getSettings().deviceId, same = localStorage.getItem('scanCam') === id; if (!id) return;
+  localStorage.setItem('scanCam', id); localStorage.setItem('scanCamN', same ? Math.min(9, Number(localStorage.getItem('scanCamN') || 0) + 1) : 1); tried = 1;
+}
 function helpOff() { $('help').classList.add('hidden'); }
 async function camList() {   // 뒤쪽 카메라가 여러 개면 바꿔 볼 수 있게 (가까운 초점이 안 맞는 렌즈가 먼저 잡히는 휴대폰)
-  try { cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.deviceId && !/front|user|전면|앞/i.test(d.label)); } catch (_) { cams = []; }
+  try { cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.deviceId && !badCams.has(d.deviceId) && !/front|user|전면|앞/i.test(d.label)); const no = d => Number((/(\d+)\s*,/.exec(d.label) || [0, 99])[1]); cams.sort((a, b) => no(a) - no(b)); } catch (_) { cams = []; }
   $('hcam').classList.toggle('hidden', cams.length < 2);
 }
 $('hcam').onclick = () => {
   const now = stream && stream.getVideoTracks()[0].getSettings().deviceId, i = cams.findIndex(c => c.deviceId === now);
-  camId = cams[(i + 1) % cams.length].deviceId; stop(); say('카메라를 바꿨습니다. QR을 다시 비추세요.'); start();
+  camId = cams[(i + 1) % cams.length].deviceId; tried = 99; localStorage.removeItem('scanCamN'); stop(); say('카메라를 바꿨습니다. QR을 다시 비추세요.'); start();
 };
 // 사진으로 읽기: 휴대폰 카메라 앱으로 찍어 초점이 맞은 큰 사진에서 읽음. 사진은 저장하거나 보내지 않음
 let picWait = false, picBusy = false;   // 카메라 앱에 다녀오는 동안·사진을 읽는 동안은 이 화면 카메라를 켜지 않음
