@@ -90,6 +90,9 @@
   #askm { white-space: pre-line; font-size: 18px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
   #ask .row2 button { height: 54px; font-size: 17px; } #askn { background: #e4e4e7; color: #18181b; }
   .hidden { display: none !important; }
+  /* 못 읽을 때 (12/24) */
+  #help { padding: 12px; background: #fef3c7; color: #451a03; } #help b { font-size: 17px; } #help p { margin: 4px 0 10px; font-size: 14px; line-height: 1.5; word-break: keep-all; } #help button { height: 52px; } #help small { display: block; margin-top: 6px; font-size: 11px; color: #92400e; }
+  #hcam { background: #fff; color: #18181b; }
   /* 번호로 찾기 (12/20): QR이 안 읽힐 때 */
   #find { padding: 10px 12px; background: #27272a; display: flex; flex-direction: column; gap: 6px; }
   #find p { margin: 0; font-size: 13px; color: var(--sub); }
@@ -105,6 +108,8 @@
 <div class="cam"><video id="v" playsinline muted autoplay></video><div class="frame" id="frame"></div><button id="snd" class="hidden">🔊 화면을 한 번 누르면 소리가 켜집니다</button></div>
 <div id="stage" class="hidden" role="status"></div>
 <div id="msg">카메라를 켜는 중…</div>
+<div id="help" class="hidden"><b>아직 못 읽었습니다</b><p>QR에서 한 뼘(15~20cm)쯤 떼고, 그늘지지 않게 잠깐 멈춰 비추세요. 바짝 대면 초점이 맞지 않습니다.</p>
+  <div class="row2"><button id="hpic" class="main">사진으로 읽기</button><button id="hcam" class="hidden">다른 카메라</button></div><small id="hinfo"></small><input type="file" id="pic" accept="image/*" capture="environment" class="hidden"></div>
 <div class="panel" id="panel"><div id="freight"></div><div id="card" class="hidden"></div><div id="packs"></div><div id="ships"></div></div>
 <div id="find" class="hidden"><p>주문서 맨 위 제목(피킹 KR-…)이나 QR 바로 아래에 적힌 번호를 넣으세요.</p>
   <div class="row2"><input id="fno" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="피킹넘버"><button id="fgo">찾기</button></div></div>
@@ -361,7 +366,7 @@ function stageBand(stage, sub) {
 function bandOff() { if (!CUR && !PACK.length && !SHIP.length) $('stage').className = 'hidden'; else if (lastStage === 'pack' && !PACK.length && SHIP.length) stageBand('ship', SHIP.length + '건 · 실물 확인 뒤 "출고 완료"'); else if (lastStage === 'ship' && !SHIP.length && PACK.length) stageBand('pack', PACK.length + '건 · 아래에서 패킹'); else if (lastStage === 'pack' && !PACK.length || lastStage === 'ship' && !SHIP.length) $('stage').className = 'hidden'; }
 
 /* QR 처리 */
-let lastCode = '', lastAt = 0, working = false;
+let lastCode = '', lastAt = 0, lastErr = false, working = false;
 function pickNo(text) {
   text = String(text || '').trim();
   try {
@@ -406,14 +411,14 @@ async function freight(no) {
     CUR = null; renderCard(); renderFreight(); $('panel').scrollTop = 0;
     $('stage').className = bad ? 'bad' : 'ship'; $('stage').innerHTML = '운임 확인<small>다음 박스의 배송라벨을 비추세요</small>';
     say(f.say, bad);
-  } catch (err) { beep('bad'); say(/app_freight_qr/.test(err.message) ? '이 앱에는 아직 배송라벨 운임 확인 기능이 없습니다.' : err.message, true); }
+  } catch (err) { lastErr = true; beep('bad'); say(/app_freight_qr/.test(err.message) ? '이 앱에는 아직 배송라벨 운임 확인 기능이 없습니다.' : err.message, true); }
   finally { working = false; }
 }
 async function found(text) {
   if (asking) return;   // 확인창이 떠 있는 동안은 읽지 않음
   const now = Date.now();
-  if (text === lastCode && now - lastAt < 3000) return;   // 같은 QR을 계속 비추는 중
-  lastCode = text; lastAt = now;
+  if (text === lastCode && now - lastAt < 3000) { if (!lastErr) lastAt = now; return; }   // 같은 QR을 계속 비추는 중 (치울 때까지 다시 읽지 않음. 오류였으면 3초 뒤 다시)
+  lastCode = text; lastAt = now; lastErr = false;
   const fno = freightNo(text);
   if (fno) {
     $('frame').classList.add('hit'); setTimeout(() => $('frame').classList.remove('hit'), 400);
@@ -467,7 +472,7 @@ async function found(text) {
     }
     renderAll();
     $('panel').scrollTop = 0;
-  } catch (err) { beep('bad'); say(err.message, true); }
+  } catch (err) { lastErr = true; beep('bad'); say(err.message, true); }
   finally { working = false; }
 }
 $('panel').addEventListener('click', async e => {
@@ -517,44 +522,105 @@ $('panel').addEventListener('click', async e => {
 });
 
 /* 카메라 */
-let stream = null, raf = 0, last = 0, busy = false, det = null;
+/* 12/24: 휴대폰에서 QR을 못 읽던 것. 가까이 대면 초점이 안 맞고, 떼면 칸이 너무 작아 못 읽었음
+   → 카메라를 더 선명하게 받고, 떼고 비춰도 되게 확대, 가운데를 크기 바꿔 가며 읽음. 휴대폰 기본 읽기가 실패하면 다른 방식으로도 읽음. 그래도 안 되면 사진으로 */
+let stream = null, raf = 0, last = 0, busy = false, det = null, detBad = 0, turn = 0, t0 = 0, camId = '', cams = [], zoomed = false;
 function stop() { cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
-async function read(v) {
-  if (det) { const r = await det.detect(v); return r.length ? r[0].rawValue : ''; }
-  const c = read.c || (read.c = document.createElement('canvas')), x = read.x || (read.x = c.getContext('2d', {willReadFrequently: true}));
-  const sc = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight));
-  c.width = Math.round(v.videoWidth * sc); c.height = Math.round(v.videoHeight * sc);
-  x.drawImage(v, 0, 0, c.width, c.height);
-  const r = window.jsQR(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height, {inversionAttempts: 'dontInvert'});
+const CV = document.createElement('canvas'), CX = CV.getContext('2d', {willReadFrequently: true});
+// 그림의 가운데(짧은 변의 f배 정사각형, f=0이면 전체)를 긴 변 size로 줄여 읽음
+function jsRead(src, W, H, f, size, ox, oy) {
+  const w = f ? Math.min(W, H) * f : W, h = f ? w : H, sc = Math.min(2, size / Math.max(w, h));
+  CV.width = Math.round(w * sc); CV.height = Math.round(h * sc);
+  CX.drawImage(src, (W - w) * (ox == null ? .5 : ox), (H - h) * (oy == null ? .5 : oy), w, h, 0, 0, CV.width, CV.height);
+  const r = window.jsQR(CX.getImageData(0, 0, CV.width, CV.height).data, CV.width, CV.height, {inversionAttempts: 'dontInvert'});
   return r ? r.data : '';
 }
+const VIEWS = [[.8, 480], [.5, 480], [.8, 640], [0, 960], [.35, 420]];
+async function read(v) {
+  if (det) {
+    try {
+      const r = await Promise.race([det.detect(v), new Promise((_, no) => setTimeout(() => no(new Error('늦음')), 900))]);
+      if (r.length && r[0].rawValue) return r[0].rawValue;
+    } catch (_) { if (++detBad >= 3) det = null; }   // 이 휴대폰의 기본 읽기가 안 됨 → 다른 방식만
+    if (det && turn++ % 2) return '';                // 기본 읽기가 되는 휴대폰은 두 번에 한 번만 같이
+  }
+  const p = VIEWS[(read.k = (read.k || 0) + 1) % VIEWS.length];
+  return jsRead(v, v.videoWidth, v.videoHeight, p[0], p[1]);
+}
 async function start() {
-  $('retry').classList.add('hidden');
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { say('이 브라우저는 카메라를 쓸 수 없습니다.', true); return; }
-  if ('BarcodeDetector' in window && !det) {
+  $('retry').classList.add('hidden'); helpOff();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { say('이 브라우저는 카메라를 쓸 수 없습니다. "사진으로 읽기"를 누르세요.', true); $('help').classList.remove('hidden'); return; }
+  if ('BarcodeDetector' in window && !det && detBad < 3) {
     try { if ((await BarcodeDetector.getSupportedFormats()).includes('qr_code')) det = new BarcodeDetector({formats: ['qr_code']}); } catch (_) {}
   }
+  let got;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 1280}, height: {ideal: 720}}});
+    const size = {width: {ideal: 1920}, height: {ideal: 1080}};
+    got = await navigator.mediaDevices.getUserMedia({audio: false, video: Object.assign(camId ? {deviceId: {exact: camId}} : {facingMode: {ideal: 'environment'}}, size)});
   } catch (err) {
+    if (camId) { camId = ''; return start(); }
     say(err && err.name === 'NotAllowedError' ? '카메라 권한이 막혀 있습니다. 주소창 왼쪽 자물쇠 → 카메라 → 허용으로 바꾼 뒤 "카메라 다시 켜기"를 누르세요.'
       : '카메라를 켜지 못했습니다: ' + (err && err.message || err), true);
-    $('retry').classList.remove('hidden'); return;
+    $('retry').classList.remove('hidden'); $('help').classList.remove('hidden'); return;
   }
-  const v = $('v'); v.srcObject = stream; try { await v.play(); } catch (_) {}
-  const tr = stream.getVideoTracks()[0];
-  try { if (tr.getCapabilities && tr.getCapabilities().torch) $('torch').classList.remove('hidden'); } catch (_) {}
-  if (AUTH && !CUR && !PACK.length && !SHIP.length) say('주문서 QR을 네모 안에 비추세요. 단계는 저절로 알아봅니다.');
+  stop(); stream = got;   // 두 번 켜졌으면 앞의 것은 끔
+  const v = $('v'); v.srcObject = stream; v.play().catch(() => {});
+  const tr = stream.getVideoTracks()[0]; let cap = {}; try { cap = tr.getCapabilities ? tr.getCapabilities() : {}; } catch (_) {}
+  $('torch').classList.toggle('hidden', !cap.torch);
+  if ((cap.focusMode || []).includes('continuous')) tr.applyConstraints({advanced: [{focusMode: 'continuous'}]}).catch(() => {});
+  zoomed = false; t0 = Date.now(); camList();
+  if (AUTH && !CUR && !PACK.length && !SHIP.length) say('QR에서 한 뼘(15~20cm)쯤 떼고 네모 안에 비추세요.');
   const tick = async now => {
-    if (!stream) return;
+    if (stream !== got) return;
     raf = requestAnimationFrame(tick);
-    if (busy || now - last < 120 || v.readyState < 2 || !v.videoWidth) return;
+    if (busy || asking || now - last < 90 || v.readyState < 2 || !v.videoWidth) return;
     last = now; busy = true;
-    try { const t = await read(v); if (t) await found(t); } catch (_) {}
+    try { const t = await read(v); if (t) { t0 = Date.now(); helpOff(); await found(t); t0 = Date.now(); } else waitLong(tr, cap); } catch (_) {}
     busy = false;
   };
   raf = requestAnimationFrame(tick);
 }
+// 못 읽고 있으면: 2.5초 뒤 2배 확대(멀리서도 칸이 커짐), 다시 4초 뒤 원래대로, 6초가 넘으면 다른 방법을 보여 줌
+function waitLong(tr, cap) {
+  const s = Date.now() - t0;
+  if (cap.zoom && cap.zoom.max >= 2) {
+    const on = s % 6500 > 2500;
+    if (on !== zoomed) { zoomed = on; tr.applyConstraints({advanced: [{zoom: on ? 2 : Math.max(1, cap.zoom.min || 1)}]}).catch(() => {}); }
+  }
+  if (s > 8000 && $('help').classList.contains('hidden') && !CUR && !PACK.length && !SHIP.length) {
+    $('help').classList.remove('hidden');
+    $('hinfo').textContent = '카메라 ' + $('v').videoWidth + '×' + $('v').videoHeight + ' · 읽기 ' + (det ? '기본+보조' : detBad >= 3 ? '보조(기본 안 됨)' : '보조') + (cap.zoom ? ' · 확대 됨' : '');
+  }
+}
+function helpOff() { $('help').classList.add('hidden'); }
+async function camList() {   // 뒤쪽 카메라가 여러 개면 바꿔 볼 수 있게 (가까운 초점이 안 맞는 렌즈가 먼저 잡히는 휴대폰)
+  try { cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.deviceId && !/front|user|전면|앞/i.test(d.label)); } catch (_) { cams = []; }
+  $('hcam').classList.toggle('hidden', cams.length < 2);
+}
+$('hcam').onclick = () => {
+  const now = stream && stream.getVideoTracks()[0].getSettings().deviceId, i = cams.findIndex(c => c.deviceId === now);
+  camId = cams[(i + 1) % cams.length].deviceId; stop(); say('카메라를 바꿨습니다. QR을 다시 비추세요.'); start();
+};
+// 사진으로 읽기: 휴대폰 카메라 앱으로 찍어 초점이 맞은 큰 사진에서 읽음. 사진은 저장하거나 보내지 않음
+let picWait = false, picBusy = false;   // 카메라 앱에 다녀오는 동안·사진을 읽는 동안은 이 화면 카메라를 켜지 않음
+$('hpic').onclick = () => { stop(); picWait = true; $('pic').value = ''; $('pic').click(); };
+$('pic').addEventListener('cancel', () => { picWait = false; if (!stream) start(); });
+$('pic').addEventListener('change', async e => {
+  const f = e.target.files[0]; picWait = false; if (!f) { start(); return; }
+  picBusy = true; stop(); helpOff();
+  say('사진에서 QR을 찾는 중…'); const url = URL.createObjectURL(f), img = new Image(); let t = '';
+  try {
+    await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('사진을 열지 못했습니다.')); img.src = url; });
+    const W = img.naturalWidth, H = img.naturalHeight;
+    if (det) { try { const r = await Promise.race([det.detect(img), new Promise((_, no) => setTimeout(no, 3000))]); if (r.length) t = r[0].rawValue; } catch (_) {} }
+    const tries = [[0, 1000], [1, 900], [.6, 900], [.4, 800], [0, 1600]]; [0, .5, 1].forEach(y => [0, .5, 1].forEach(x => tries.push([.55, 900, x, y])));
+    for (const p of tries) { if (t) break; await new Promise(r => setTimeout(r, 0)); t = jsRead(img, W, H, p[0], p[1], p[2], p[3]); }
+    lastCode = '';
+    if (t) await found(t); else say('사진에서도 QR을 찾지 못했습니다. QR만 크게 나오게 다시 찍거나 "번호로 찾기"를 누르세요.', true);
+  } catch (err) { say(err.message, true); }
+  finally { URL.revokeObjectURL(url); picBusy = false; }
+  if (!stream && !leaving) { const m = $('msg').textContent, b = $('msg').className; await start(); $('msg').textContent = m; $('msg').className = b; }   // 결과 문구는 남김
+});
 let torchOn = false;
 $('torch').onclick = async () => { try { torchOn = !torchOn; await stream.getVideoTracks()[0].applyConstraints({advanced: [{torch: torchOn}]}); } catch (_) {} };
 $('retry').onclick = start;
@@ -563,7 +629,7 @@ $('fgo').onclick = findGo;
 $('fno').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) findGo(); });
 $('snd').onclick = unlock;
 $('back').onclick = e => { e.preventDefault(); if (toApp({type: 'scan-back'})) return; leaving = true; stop(); say('작업 화면을 여는 중… (몇 초 걸립니다)'); if (ret) location.replace(appLink('')); else history.back(); };
-document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else if (!stream && !leaving) start(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else if (picWait) setTimeout(() => { if (picWait) { picWait = false; if (!stream) start(); } }, 2500); else if (!stream && !leaving && !picBusy) start(); });
 
 if (AUTH) {
   $('snd').classList.remove('hidden');
