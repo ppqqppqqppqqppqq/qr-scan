@@ -32,7 +32,7 @@
   .sq .frame { box-shadow: 0 0 0 100vmax rgba(0,0,0,.55); }
   .sq #stage { padding: 5px 10px; font-size: 20px; } .sq #stage small { display: inline; margin-left: 8px; font-size: 13px; }
   .sq #stage:not(.hidden) + #msg { padding: 6px 12px; font-size: 13px; } .sq #ships .card .band { order: 1; } .sq #ships .card .row2 { order: 2; } .sq #ships .card dl { order: 3; }   /* 작은 휴대폰에서도 "출고 완료"가 바로 보이게 */
-  .sq header { background: #991b1b; } .sq header .who { color: #fecaca; }
+  .tst header { background: #991b1b; } .tst header .who { color: #fecaca; }
   #snd { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); background: rgba(0,0,0,.7); font-size: 13px; padding: 6px 12px; }
   #msg { padding: 10px 12px; font-size: 15px; font-weight: 700; background: var(--ink); }
   #msg.bad { color: #fca5a5; }
@@ -168,9 +168,9 @@ let AUTH = null, lastStage = '';
 function touchAuth() { if (AUTH) { AUTH.at = Date.now(); try { localStorage.setItem('scanAuth', JSON.stringify(AUTH)); } catch (_) {} } }
 if (AUTH) { $('who').textContent = AUTH.n; $('tb').classList.toggle('hidden', !AUTH.x); }
 /* 12/25: 네모 밖(화면에 안 보이는 곳까지)의 QR도 읽어 두 장이 번갈아 읽히던 것 → 네모 안의 QR만, 여러 장이면 가운데 것만 읽음.
-   테스트 서버에서 먼저 확인하고, 괜찮으면 모두에게 켬(true) */
-const SQ = !!(AUTH && AUTH.x);
-document.body.classList.toggle('sq', SQ);
+   테스트 서버에서 먼저 확인한 뒤 모두에게 켬 */
+const SQ = true;   // 12/25 운영 적용: 모두에게 켬
+document.body.classList.toggle('sq', SQ); document.body.classList.toggle('tst', !!(AUTH && AUTH.x));   // 빨간 머리글은 테스트만
 async function rpc(name, args) {
   const res = await fetch(AUTH.u + '/rest/v1/rpc/' + name, {
     method: 'POST', headers: {'apikey': AUTH.k, 'Content-Type': 'application/json'},
@@ -546,7 +546,7 @@ $('panel').addEventListener('click', async e => {
 /* 카메라 */
 /* 12/24: 휴대폰에서 QR을 못 읽던 것. 가까이 대면 초점이 안 맞고, 떼면 칸이 너무 작아 못 읽었음
    → 카메라를 더 선명하게 받고, 떼고 비춰도 되게 확대, 가운데를 크기 바꿔 가며 읽음. 휴대폰 기본 읽기가 실패하면 다른 방식으로도 읽음. 그래도 안 되면 사진으로 */
-const VER = '1225-1';
+const VER = '1225-2';
 /* 브라우저가 옛 스캐너를 10분까지 보관해 고친 것이 안 보이는 일이 있어(12/24), 열 때 새 판이 있으면 한 번만 다시 엶 */
 fetch(location.pathname, {cache: 'no-cache'}).then(r => r.ok ? r.text() : '').then(h => {
   const n = (/const VER = '([\w-]+)'/.exec(h) || [])[1];
