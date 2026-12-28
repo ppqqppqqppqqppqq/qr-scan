@@ -1,0 +1,781 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>QR 스캔</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#18181b">
+<style>
+  :root { --ink: #18181b; --line: #3f3f46; --accent: #f59e0b; --ok: #059669; --bad: #dc2626; --sub: #a1a1aa; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #09090b; color: #fff; font-family: system-ui, -apple-system, "Malgun Gothic", sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--ink); }
+  header b { font-size: 18px; white-space: nowrap; }
+  header .who { flex: 1; min-width: 0; color: var(--sub); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tb { white-space: nowrap; background: var(--accent); color: #18181b; border-radius: 6px; padding: 1px 6px; font-size: 11px; font-weight: 800; }
+  button, a.btn { border: 0; border-radius: 10px; padding: 10px 14px; font: inherit; font-weight: 800; background: var(--line); color: #fff; text-decoration: none; text-align: center; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  .seg { display: flex; background: #27272a; border-radius: 10px; padding: 3px; }
+  .seg button { background: none; padding: 7px 10px; font-size: 14px; }
+  .seg button.on { background: var(--accent); color: #18181b; }
+  .cam { position: relative; flex: 1 1 40%; min-height: 160px; overflow: hidden; background: #000; }
+  video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .frame { position: absolute; left: 50%; top: 50%; width: min(60vw, 50%); aspect-ratio: 1; transform: translate(-50%, -50%);
+    border: 4px solid rgba(255,255,255,.85); border-radius: 18px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.3); }
+  .frame.hit { border-color: var(--ok); }
+  /* 12/25: 결과가 나와도 네모가 잘리지 않게 카메라 자리를 지키고, 네모는 보이는 자리에 맞춰 줄임. 네모 밖은 읽지 않으므로 더 어둡게 */
+  .sq .cam { flex: 1 0 36%; min-height: 190px; } .sq .panel { flex: 0 1 auto; min-height: 0; max-height: none; }
+  .sq .frame { box-shadow: 0 0 0 100vmax rgba(0,0,0,.55); }
+  .sq #stage { padding: 5px 10px; font-size: 20px; } .sq #stage small { display: inline; margin-left: 8px; font-size: 13px; }
+  .sq #stage:not(.hidden) + #msg { padding: 6px 12px; font-size: 13px; } .sq #ships .card .band { order: 1; } .sq #ships .card .row2 { order: 2; } .sq #ships .card dl { order: 3; }   /* 작은 휴대폰에서도 "출고 완료"가 바로 보이게 */
+  .tst header { background: #991b1b; } .tst header .who { color: #fecaca; }
+  #snd { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); background: rgba(0,0,0,.7); font-size: 13px; padding: 6px 12px; }
+  #msg { padding: 10px 12px; font-size: 15px; font-weight: 700; background: var(--ink); }
+  #msg.bad { color: #fca5a5; }
+  .panel { background: var(--ink); overflow-y: auto; max-height: 58vh; }
+  .card { padding: 12px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); }
+  .card .no { color: var(--sub); font-size: 13px; }
+  .card h2 { margin: 0; font-size: 24px; }
+  .big { font-size: 34px; font-weight: 900; text-align: center; padding: 10px; border-radius: 12px; }
+  .big.pre { background: #d1fae5; color: #065f46; } .big.post { background: #e0e7ff; color: #3730a3; } .big.none { background: #fee2e2; color: var(--bad); }
+  .kv { display: grid; grid-template-columns: 70px 1fr; gap: 3px 10px; margin: 0; font-size: 15px; }
+  .kv dt { color: var(--sub); } .kv dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+  .acts { display: flex; flex-direction: column; gap: 6px; }
+  .acts button, .acts a.btn { height: 50px; font-size: 16px; display: flex; align-items: center; justify-content: center; }
+  .main { background: var(--accent); color: #18181b; }
+  .okb { background: var(--ok); }
+  #list { margin: 0; padding: 0 12px; list-style: none; }
+  #list li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+  #list li .tx { flex: 1; min-width: 0; font-size: 13px; color: var(--sub); }
+  #list li .tx b { color: #fff; font-size: 15px; }
+  #list li .x { background: none; color: var(--sub); font-size: 18px; padding: 4px 8px; }
+  .chip { display: inline-block; white-space: nowrap; border-radius: 6px; padding: 1px 6px; font-size: 11px; font-weight: 800; background: var(--line); color: #fff; vertical-align: middle; }
+  .chip.pack { background: var(--accent); color: #18181b; } .chip.ship { background: #6366f1; } .chip.shipped { background: var(--ok); } .chip.bad { background: var(--bad); }
+  footer { display: flex; gap: 8px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: var(--ink); }
+  footer > * { flex: 1; height: 50px; font-size: 16px; display: flex; align-items: center; justify-content: center; }
+  .lines { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+  .lines li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 7px 0; border-bottom: 1px solid #27272a; font-size: 14px; }
+  .lines li .lc { color: var(--sub); font-size: 12px; }
+  .lines li .lq { font-weight: 900; font-size: 16px; text-align: right; }
+  .lines li.dn { opacity: .55; } .lines li.dn .lq::after { content: ' ✓'; color: var(--ok); }
+  .lines li.cx { text-decoration: line-through; opacity: .45; }
+  .lines li.cxp { opacity: 1; text-decoration: none; background: #422006; border-radius: 8px; padding: 7px 6px; }
+  .lines .sub { grid-column: 1 / -1; color: var(--accent); font-size: 12px; font-weight: 800; padding-top: 6px; border: 0; }
+  .band { border-radius: 10px; padding: 8px 10px; font-size: 14px; font-weight: 800; }
+  .band.warn { background: #fef3c7; color: #78350f; } .band.info { background: #27272a; color: #e4e4e7; } .band.ok { background: #d1fae5; color: #065f46; }
+  .por { display: flex; flex-wrap: wrap; gap: 6px; }
+  .por span { background: #27272a; border-radius: 8px; padding: 4px 8px; font-size: 13px; font-weight: 800; }
+  .por span.done { background: #064e3b; color: #a7f3d0; } .por span.me { outline: 2px solid var(--accent); }
+  .grp { padding: 10px 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .grp h3 { margin: 0; font-size: 17px; } .grp .ad { color: var(--sub); font-size: 13px; }
+  .grp .nos { display: flex; flex-wrap: wrap; gap: 6px; }
+  .grp .nos span { background: #27272a; border-radius: 8px; padding: 4px 4px 4px 8px; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 2px; }
+  .grp .nos span button { background: none; padding: 0 6px; color: var(--sub); font-size: 16px; }
+  .grp .more { color: var(--accent); font-size: 13px; font-weight: 800; }
+  .sec { padding: 8px 12px 0; color: var(--sub); font-size: 13px; font-weight: 800; }
+  .row2 { display: flex; gap: 6px; } .row2 > * { flex: 1; }
+  .sm { height: 42px !important; font-size: 14px !important; }
+  /* 지금 무슨 업무인지: 카메라 바로 아래 큰 색 띠 (12/17) */
+  #stage { padding: 8px 12px; text-align: center; font-size: 26px; font-weight: 900; line-height: 1.2; color: #fff; }
+  #stage small { display: block; font-size: 14px; font-weight: 700; }
+  #stage.pick { background: #f59e0b; color: #18181b; } #stage.pack { background: #1d4ed8; } #stage.ship { background: #047857; } #stage.bad { background: #b91c1c; }
+  .panel { display: flex; flex-direction: column; }
+  .sec.pack { border-left: 6px solid #3b82f6; color: #bfdbfe; font-size: 15px; padding: 6px 12px; margin-top: 8px; } .sec.ship { border-left: 6px solid #10b981; color: #a7f3d0; font-size: 15px; padding: 6px 12px; margin-top: 8px; }
+  /* 12/22 버튼 글자가 카드 밖으로 나가던 것 */
+  #list li button, .lines .row2 > *, .grp button { white-space: nowrap; }
+  .lines li .row2 > * { flex: 0 0 auto; padding: 0 14px; }
+  .lines li > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .row2 > *, .acts > * { min-width: 0; line-height: 1.25; }
+  /* 확인창 (12/22): 브라우저 확인창은 사이트 주소가 같이 나와서 화면 안의 창으로 */
+  #ask { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.65); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  #ask > div { width: min(420px, 100%); max-height: 86vh; overflow: auto; background: #fff; color: #18181b; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+  #askm { white-space: pre-line; font-size: 18px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+  #ask .row2 button { height: 54px; font-size: 17px; } #askn { background: #e4e4e7; color: #18181b; }
+  .hidden { display: none !important; }
+  /* 못 읽을 때 (12/24) */
+  #help { padding: 12px; background: #fef3c7; color: #451a03; } #help b { font-size: 17px; } #help p { margin: 4px 0 10px; font-size: 14px; line-height: 1.5; word-break: keep-all; } #help button { height: 52px; } #help small { display: block; margin-top: 6px; font-size: 11px; color: #92400e; }
+  #hcam { background: #fff; color: #18181b; }
+  .hb { white-space: nowrap; padding: 8px 10px; font-size: 14px; }
+  @media (max-width: 359px) { header { gap: 5px; padding: 8px; } .hb { padding: 8px; font-size: 13px; } }
+  /* 번호로 찾기 (12/20): QR이 안 읽힐 때 */
+  #find { padding: 10px 12px; background: #27272a; display: flex; flex-direction: column; gap: 6px; }
+  #find p { margin: 0; font-size: 13px; color: var(--sub); }
+  #find .row2 input { flex: 2; height: 48px; border-radius: 10px; border: 2px solid var(--accent); padding: 0 10px; font: inherit; font-size: 18px; font-weight: 800; background: #fff; color: #18181b; min-width: 0; }
+  #find .row2 button { height: 48px; }
+</style>
+</head>
+<body>
+<header>
+  <b>QR 스캔</b><span class="tb hidden" id="tb">테스트</span><span class="who" id="who"></span>
+  <button id="zm" class="hidden hb"></button><button id="lens" class="hidden hb"></button>
+  <button id="torch" class="hidden" aria-label="손전등">💡</button>
+</header>
+<div class="cam" id="cam"><video id="v" playsinline muted autoplay></video><div class="frame" id="frame"></div><button id="snd" class="hidden">🔊 화면을 한 번 누르면 소리가 켜집니다</button></div>
+<div id="stage" class="hidden" role="status"></div>
+<div id="msg">카메라를 켜는 중…</div>
+<div id="help" class="hidden"><b>아직 못 읽었습니다</b><p>QR이 네모 안에 들어오게 하고, 그늘지지 않게 잠깐 멈춰 비추세요. 그래도 안 되면 아래 "사진으로 읽기"를 누르세요.</p>
+  <div class="row2"><button id="hpic" class="main">사진으로 읽기</button><button id="hcam" class="hidden">다른 카메라</button></div><small id="hinfo"></small><input type="file" id="pic" accept="image/*" capture="environment" class="hidden"></div>
+<div class="panel" id="panel"><div id="freight"></div><div id="card" class="hidden"></div><div id="packs"></div><div id="ships"></div></div>
+<div id="find" class="hidden"><p>주문서 맨 위 제목(피킹 KR-…)이나 QR 바로 아래에 적힌 번호를 넣으세요.</p>
+  <div class="row2"><input id="fno" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="피킹넘버"><button id="fgo">찾기</button></div></div>
+<div id="ask" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="askm"><div><div id="askm"></div><div class="row2"><button id="askn">아니요</button><button id="asky" class="main">예</button></div></div></div>
+<footer>
+  <a class="btn" id="back" href="#">← 작업 화면으로</a>
+  <button id="fbtn">번호로 찾기</button>
+  <button id="retry" class="hidden">카메라 다시 켜기</button>
+</footer>
+<script src="jsqr.js"></script>
+<script>
+'use strict';
+/* 새 화면(?screen=app) 전용 QR 스캐너. 구글 웹앱(iframe)은 카메라를 쓸 수 없어 이 페이지를 따로 둡니다.
+ * 부르는 법: 이 페이지?return=<웹앱 주소(…/exec)>#t=<출입증>&u=<Supabase 주소>&k=<공개 키>&n=<이름>&x=1(테스트)
+ * - 출입증(#… 부분)은 서버로 보내지지 않고 이 기기에만 둡니다(6시간 안 쓰면 지움). 주소창에서는 바로 지웁니다.
+ *   그래서 홈 화면 바로가기로 열어도 바로 카메라가 뜹니다. 시간이 지나면 작업 화면에서 다시 로그인.
+ * - 단계는 QR 주문의 상태로 정함(고르지 않음): 피킹 = 내 몫 다 집음, 패킹 대기 = 받는 곳별로 쌓아 한꺼번에 패킹,
+ *   출고 대기 = 수령자·운임을 읽어 주고 쌓아 두었다가 출고 완료. 처리는 언제나 버튼을 한 번 눌러야 함.
+ */
+const $ = id => document.getElementById(id);
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const num = v => v == null || v === '' ? '' : Number(v).toLocaleString('ko-KR');
+const q = new URLSearchParams(location.search);
+const RET_OK = /^https:\/\/(script\.google\.com\/(a\/[\w.-]+\/)?macros\/s\/[\w-]{20,}\/(exec|dev)|dyorder\.github\.io\/(test\/)?)$/;   // 앱 주소 또는 짧은 주소
+let ret = q.get('return') || localStorage.getItem('scanReturn') || '';
+if (!RET_OK.test(ret)) ret = ''; else localStorage.setItem('scanReturn', ret);
+let asking = false;
+function ask(msg, yes) {
+  return new Promise(res => {
+    asking = true; $('askm').textContent = msg; $('asky').textContent = yes; $('ask').classList.remove('hidden'); $('asky').focus();
+    const done = v => { asking = false; $('ask').classList.add('hidden'); $('asky').onclick = $('askn').onclick = null; res(v); };
+    $('asky').onclick = () => done(true); $('askn').onclick = () => done(false);
+  });
+}
+const NO_OK = /^[A-Za-z0-9][A-Za-z0-9_.\-]{2,79}$/;
+const IDLE_MS = 6 * 3600 * 1000;
+
+/* 출입증: 이 기기 localStorage, 마지막 사용 뒤 6시간 */
+let AUTH = null, lastStage = '';
+(function () {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('t')) {
+    const a = {t: h.get('t'), u: (h.get('u') || '').replace(/\/+$/, ''), k: h.get('k') || '', n: h.get('n') || '', x: h.get('x') === '1', at: Date.now()};
+    if (/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(a.u) && a.k && a.t.length >= 16) localStorage.setItem('scanAuth', JSON.stringify(a));
+    history.replaceState(null, '', location.pathname + location.search);   // 주소창·방문 기록에서 출입증 지움
+  }
+  try { sessionStorage.removeItem('scanAuth'); AUTH = JSON.parse(localStorage.getItem('scanAuth') || 'null'); } catch (_) { AUTH = null; }
+  if (AUTH && !(Date.now() - (AUTH.at || 0) < IDLE_MS)) { localStorage.removeItem('scanAuth'); AUTH = null; }
+})();
+function touchAuth() { if (AUTH) { AUTH.at = Date.now(); try { localStorage.setItem('scanAuth', JSON.stringify(AUTH)); } catch (_) {} } }
+if (AUTH) { $('who').textContent = AUTH.n; $('tb').classList.toggle('hidden', !AUTH.x); }
+/* 12/25: 네모 밖(화면에 안 보이는 곳까지)의 QR도 읽어 두 장이 번갈아 읽히던 것 → 네모 안의 QR만, 여러 장이면 가운데 것만 읽음.
+   테스트 서버에서 먼저 확인한 뒤 모두에게 켬 */
+const SQ = true;   // 12/25 운영 적용: 모두에게 켬
+const LK = true;   // 12/27 카메라 한 개로 고정 + 2배 확대: 테스트 확인 뒤 운영 적용, 모두에게 켬
+document.body.classList.toggle('sq', SQ); document.body.classList.toggle('tst', !!(AUTH && AUTH.x));   // 빨간 머리글은 테스트만
+async function rpc(name, args) {
+  const res = await fetch(AUTH.u + '/rest/v1/rpc/' + name, {
+    method: 'POST', headers: {'apikey': AUTH.k, 'Content-Type': 'application/json'},
+    body: JSON.stringify(Object.assign({p_token: AUTH.t}, args || {}))
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    const m = body && (body.message || body.hint) || ('HTTP ' + res.status);
+    if (/SESSION_EXPIRED/.test(m)) { localStorage.removeItem('scanAuth'); AUTH = null; throw new Error('로그인 시간이 지났습니다. "← 작업 화면으로"를 눌러 로그인한 뒤 QR 스캔을 다시 누르세요.'); }
+    throw new Error(m);
+  }
+  touchAuth();
+  return body;
+}
+
+/* 소리: 설정(웹앱 설정 → 스캔·음성)을 따름. 여성 한국어 목소리 우선 */
+const CFG_DEF = {pickSound: 'beep', pickText: '{번호끝}번, 남은 {남은수}개', pickBeep: 'double', packSound: 'beep', packText: '{수령자}, 패킹 대기', packBeep: 'dingdong', shipSound: 'voice', shipText: '{수령자}, {운임}', shipBeep: 'bell', rate: 0.95};
+let CFG = CFG_DEF, ac = null, unlocked = false;
+function unlock() {
+  if (unlocked) return; unlocked = true; $('snd').classList.add('hidden');
+  try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch (_) {}
+  try { if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); } catch (_) {}
+}
+document.addEventListener('pointerdown', unlock, {once: false, passive: true});
+// 신호음 종류 (웹앱 설정 화면과 같은 목록). [이름, 파형, [[주파수, 길이초], …]] — 0 은 쉼
+const TONES = {
+  double: ['삐삐 (짧게 두 번)', 'square', [[1047, .08], [0, .07], [1047, .08]]],
+  dingdong: ['딩동 (부드럽게)', 'sine', [[1175, .22], [0, .03], [880, .32]]],
+  bell: ['종 (맑게 울림)', 'sine', [[1568, .6]]],
+  ding: ['딩 (높게 한 번)', 'sine', [[1319, .2]]],
+  up3: ['올라가는 세 음 (도미솔)', 'triangle', [[784, .1], [0, .02], [988, .1], [0, .02], [1319, .18]]],
+  down3: ['내려가는 세 음 (솔미도)', 'triangle', [[1319, .1], [0, .02], [988, .1], [0, .02], [784, .18]]],
+  triple: ['삐삐삐 (빠르게 세 번)', 'square', [[1568, .06], [0, .05], [1568, .06], [0, .05], [1568, .06]]],
+  long: ['삐— (길게)', 'square', [[988, .45]]],
+  low: ['뚜 (낮게)', 'sawtooth', [[440, .22]]],
+  bad: ['경고', 'sawtooth', [[220, .18], [0, .08], [220, .3]]],
+  ok: ['처리 완료', 'sine', [[1047, .08], [0, .02], [1568, .16]]]
+};
+const VOL = {sine: .7, triangle: .6, square: .28, sawtooth: .3};
+// 소리를 내고, 끝나는 데 걸리는 시간(초)을 돌려줌
+function tone(id) {
+  const t0 = TONES[id]; if (!t0) return 0;
+  if (navigator.vibrate) navigator.vibrate(id === 'bad' ? [90, 60, 90] : 50);
+  let len = 0;
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume();
+    let t = ac.currentTime + .01;
+    t0[2].forEach(([f, d]) => {
+      if (f) { const o = ac.createOscillator(), g = ac.createGain(); o.type = t0[1]; o.frequency.value = f;
+        g.gain.setValueAtTime(VOL[t0[1]] || .3, t); g.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + d); }
+      t += d; len += d;
+    });
+  } catch (_) {}
+  return len;
+}
+function beep(kind) { return tone(kind === 'bad' ? 'bad' : (CFG[kind + 'Beep'] || DEF_BEEP[kind] || 'ding')); }
+const DEF_BEEP = {pick: 'double', pack: 'dingdong', ship: 'bell'};
+function koVoice() {
+  if (!('speechSynthesis' in window)) return null;
+  const vs = speechSynthesis.getVoices().filter(v => /^ko/i.test(v.lang));
+  const fem = /female|여성|여자|yuna|sora|heami|sunhi|sun-hi|jimin|seoyeon|yuri|standard-a|standard-b|wavenet-a|wavenet-b|neural2-a/i;
+  const male = /\bmale|남성|남자|minjun|injoon|hyunsu|bongjin|gookmin|standard-c|standard-d|wavenet-c|wavenet-d|neural2-c/i;
+  vs.sort((a, b) => b.localService - a.localService);   // 기기 안 목소리가 먼저(인터넷 목소리는 늦게 시작함)
+  return vs.find(v => fem.test(v.name)) || vs.find(v => !male.test(v.name)) || vs[0] || null;
+}
+if ('speechSynthesis' in window) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices(); }
+function speak(text) {
+  if (!text || !('speechSynthesis' in window)) return;
+  if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text); u.lang = 'ko-KR'; u.rate = Number(CFG.rate) || 0.95; u.pitch = 1.1;
+  const v = koVoice(); if (v) u.voice = v;
+  speechSynthesis.speak(u);
+}
+const FR_SAY = {'선불': '선불', '후불': '착불'};
+function sayText(tpl, d) {
+  const s = d.shipment || {}, no = String(d.pickingNo || '');
+  const val = {'수령자': d.recipient || '수령자 없음', '주문자': d.orderer || '', '운임': FR_SAY[s.freight] || (s.freight || '운임 미정'),
+    '피킹넘버': no, '번호끝': no.replace(/\D/g, '').slice(-4).replace(/^0+(?=\d)/, ''), '배송방법': d.shipMethod || '', '남은수': String(d.waitItems || 0), '패킹번호': s.packingNo || ''};
+  return String(tpl || '').replace(/\{(수령자|주문자|운임|피킹넘버|번호끝|배송방법|남은수|패킹번호)\}/g, (m, k) => val[k]);
+}
+// 음성은 출고(수령자·운임)와 잘못 찍음(이미 출고·취소 주문)만. 나머지는 설정의 신호음.
+const BAD_SAY = {shipped: '이미 출고', canceled: '취소된 주문', none: '없는 번호', hold: '보류된 주문서'};   // 기본 문구. 앱 설정 → 스캔·음성에서 바꾼 것이 먼저
+const badSay = d => sayText(CFG[d.stage + 'Text'] || BAD_SAY[d.stage], d);
+// 돌려주는 값 = 소리가 나는 시간(초). 이 탭이 아직 소리를 못 내면 -1 (작업 화면 탭이 대신 냄)
+function canSound() { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); } catch (_) { return false; } return ac.state === 'running'; }
+function announce(d) {
+  if (!canSound()) {
+    if (navigator.vibrate) navigator.vibrate(BAD_SAY[d.stage] ? [90, 60, 90] : 50);
+    if (d.stage !== 'pick' && tellApp({type: 'scan-sound', stage: d.stage, no: d.pickingNo, left: d.waitItems})) return -1;
+    if (d.stage === 'pick' && linked()) return -1;   // 끊겨 있으면 대신 내 줄 화면이 없으니 여기서 냄 (12/24)
+  }
+  if (BAD_SAY[d.stage]) { const n = beep('bad'); setTimeout(() => speak(badSay(d)), Math.min(n * 1000, 250)); return n; }
+  const k = d.stage, snd = CFG[k + 'Sound']; if (snd === 'none') return 0;
+  const n = beep(k);   // 단계 신호음 먼저 (단계를 소리로 바로 구분)
+  if (snd === 'voice') { const txt = sayText(CFG[k + 'Text'], d); setTimeout(() => speak(txt), Math.min(n * 1000, 200)); }   // 신호음이 끝나기 전에 말하기 시작 (12/17)
+  return snd === 'voice' ? Math.max(n, 1.6) : n;
+}
+
+/* 화면 */
+const STAGE = {hold: '보류 중', pick: '피킹', pack: '패킹 대기', ship: '출고 대기', shipped: '이미 출고됨', canceled: '취소된 주문', none: '없는 번호'};
+function say(t, bad) { $('msg').textContent = t; $('msg').classList.toggle('bad', !!bad); }
+function appLink(extra) { return ret + '?screen=app' + (extra || ''); }
+// 웹앱 탭이 새 탭으로 이 스캐너를 열었으면(opener) 알리고 이 탭을 닫아 바로 돌아감. 아니면 웹앱 주소로 이동
+// 짧은 주소 화면이 이 스캐너를 앱 위에 겹쳐 띄움(휴대폰 크롬, 12/24): 알림은 그 화면을 거쳐 앱으로 가고, 닫으면 앱이 그대로 있음
+const PO = window.parent !== window && /^https:\/\/dyorder\.github\.io\//.test(ret) ? 'https://dyorder.github.io' : '';
+function toApp(msg, wait) {   // wait = 닫기 전에 기다릴 시간(초). 바로 닫으면 신호음이 끊겨 안 들렸음 (12/17)
+  if (PO) { window.parent.postMessage(msg, PO); leaving = true; stop(); window.parent.postMessage({type: 'scan-close', after: Math.round((wait || 0) * 1000) + 300}, PO); return true; }
+  try {
+    if (window.opener && !window.opener.closed) {
+      window.opener.postMessage(msg, '*');
+      leaving = true; stop(); const ms = Math.round((wait || 0) * 1000); setTimeout(() => window.close(), ms);
+      setTimeout(() => { leaving = false; if (!document.hidden) start(); say('이 탭을 닫으면 작업 화면으로 돌아갑니다.'); }, ms + 800);   // 닫히지 않은 경우
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+// 작업 화면과 이어졌는지. 휴대폰 크롬의 새 탭은 끊겨 있었음(12/24 기록) → 앱을 처음부터 다시 열어야 해 느림
+function linked() { if (PO) return true; try { return !!(window.opener && !window.opener.closed); } catch (_) { return false; } }
+function tellApp(msg) { if (PO) { window.parent.postMessage(msg, PO); return true; } try { if (window.opener && !window.opener.closed) { window.opener.postMessage(msg, '*'); return true; } } catch (_) {} return false; }
+function openLink(no) { return ret ? appLink('&qr=' + encodeURIComponent(no) + '&src=open') : '#'; }
+let CUR = null, leaving = false;   // 피킹·끝난 건 카드
+const PACK = [];                   // 패킹 대기로 찍은 건 (찍은 순서)
+const SHIP = [];                   // 출고 대기로 찍은 건 (패킹번호마다 하나, 최근 것이 위)
+function freightBig(s) {
+  const cls = s.freight === '선불' ? 'pre' : s.freight === '후불' ? 'post' : 'none';
+  return '<div class="big ' + cls + '">' + esc(s.freight === '후불' ? '착불' : (s.freight || '운임 미정')) + '</div>';
+}
+const kv = (k, v) => v || v === 0 ? '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>' : '';
+function lineHtml(i) {
+  const cx = !!i.cancel, dn = !cx && i.status !== '접수';
+  return '<li class="' + (cx ? (i.cancelAfterPrint ? 'cxp' : 'cx') : dn ? 'dn' : '') + '"><div><b>' + esc(i.partNo) + '</b> ' + esc(i.name) +
+    '<div class="lc">' + esc((i.warehouse || '창고?') + ' ' + (i.rack || '')) + (dn && i.pickedBy ? ' · ' + esc(i.pickedBy) + ' 집음' : '') +
+    (cx ? ' · ' + esc(i.cancel) + (i.cancelAfterPrint ? ' (인쇄 뒤 ' + esc(i.cancel) + '됨 · 주문서에 있어도 빼세요)' : '') : '') + '</div></div>' +
+    '<div class="lq">' + num(i.qty) + '개</div></li>';
+}
+function renderCard() {
+  const el = $('card');
+  if (!CUR) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  const d = CUR, s = d.shipment || {}, t = d.track || {};
+  let h = '<div class="card"><div class="no">' + esc(d.pickingNo) + ' · ' + esc(d.recipient || '') + '</div><h2>' + esc(STAGE[d.stage] || d.stage) + '</h2>';
+  if (d.stage === 'pick') {
+    const por = d.portions || [], lines = d.lines || [];
+    const mineLeft = d.myWait || 0, othersLeft = (d.waitItems || 0) - mineLeft;
+    h += '<div class="big ' + (mineLeft ? 'none' : 'pre') + '">' + (mineLeft ? '내 몫 남은 ' + mineLeft + '줄' : '내 몫 없음 / 다 집음') + '</div>';
+    if (por.length > 1 || (por[0] && !por[0].me)) h += '<div class="por">' + por.map(p => '<span class="' + (p.left ? '' : 'done') + (p.me ? ' me' : '') + '">' +
+      esc(p.who) + (p.left ? ' 몫 남음 ' + p.left + '줄' : ' 몫 다 집음 ✓') + '</span>').join('') + '</div>';
+    if (lines.some(i => i.cancelAfterPrint)) h += '<div class="band warn">인쇄 뒤 취소된 품목이 있습니다. 주문서에 있어도 빼세요.</div>';
+    if (d.requestNote) h += '<div class="band info">요청사항: ' + esc(d.requestNote) + '</div>';
+    const mine = lines.filter(i => i.mine), other = lines.filter(i => !i.mine);
+    h += '<ul class="lines">' + (mine.length ? '<li class="sub">내 담당</li>' + mine.map(lineHtml).join('') : '') +
+      (other.length ? '<li class="sub">' + (mine.length ? '다른 담당' : '이 주문 품목') + '</li>' +
+        other.map(i => lineHtml(i).replace('<div class="lc">', '<div class="lc">' + esc(i.assignee || '담당 없음') + ' · ')).join('') : '') + '</ul><div class="acts">';
+    if (mineLeft) h += '<button class="main" data-act="mine">내 몫 ' + mineLeft + '줄 다 집음</button>';
+    if (othersLeft > 0) h += '<button' + (mineLeft ? '' : ' class="main"') + ' data-act="all">' + (mineLeft ? '다른 담당 몫까지 ' + d.waitItems + '줄 모두 집음 (도움)' : '남은 ' + othersLeft + '줄 모두 집음 (도움)') + '</button>';
+    h += '<a class="btn sm" data-open="' + esc(d.pickingNo) + '" href="' + esc(openLink(d.pickingNo)) + '">피킹 화면에서 하나씩 체크</a></div>';
+  } else {
+    if (d.stage === 'shipped') h += freightBig(s);
+    h += '<dl class="kv">' + kv('수령자', d.recipient) + kv('주문자', d.orderer) + kv('배송', d.shipMethod) + kv('패킹번호', s.packingNo) +
+      kv('패킹', s.packedAt ? s.packedAt + ' · ' + s.packedBy : '') + kv('출고', s.closedAt ? s.closedAt + ' · ' + s.closedBy : '') + '</dl><div class="acts">';
+    if (d.stage !== 'none') h += '<a class="btn sm" data-open="' + esc(d.pickingNo) + '" href="' + esc(openLink(d.pickingNo)) + '">작업 화면에서 자세히 보기</a>';
+    h += '</div>';
+  }
+  el.innerHTML = h + '</div>'; el.classList.remove('hidden');
+}
+function packGroups() {
+  const m = new Map();
+  PACK.forEach(d => { const g = m.get(d.groupKey) || {key: d.groupKey, rows: [], more: []}; g.rows.push(d); m.set(d.groupKey, g); });
+  m.forEach(g => { const have = new Set(g.rows.map(d => d.pickingNo)); g.more = [...new Set([].concat(...g.rows.map(d => d.samePack || [])))].filter(n => !have.has(n)); });
+  return [...m.values()];
+}
+function renderPacks() {
+  const el = $('packs'), gs = packGroups();
+  if (!gs.length) { el.innerHTML = ''; return; }
+  el.innerHTML = '<div class="sec pack">패킹할 건 ' + PACK.length + '건 · 받는 곳 ' + gs.length + '곳</div>' + gs.map((g, gi) => { const d = g.rows[0];
+    return '<div class="grp"><h3>' + esc(d.recipient || '-') + ' <small class="ad">' + esc(d.shipMethod || '') + '</small></h3>' +
+      '<div class="ad">' + esc(d.address || '') + '</div>' +
+      '<div class="nos">' + g.rows.map(r => '<span>' + esc(r.pickingNo) + (r.lines && r.lines.some(i => i.cancelAfterPrint) ? ' ⚠' : '') +
+        '<button data-pdel="' + esc(r.pickingNo) + '" aria-label="' + esc(r.pickingNo) + ' 빼기">×</button></span>').join('') + '</div>' +
+      (g.more.length ? '<div class="more">같은 받는 곳 패킹 대기 ' + g.more.length + '건 더 있음: ' + esc(g.more.join(', ')) + '</div>' : '') +
+      (g.rows.some(r => r.requestNote) ? '<div class="band info">요청사항: ' + esc([...new Set(g.rows.map(r => r.requestNote).filter(Boolean))].join(' / ')) + '</div>' : '') +
+      '<button class="main sm" data-pack="' + gi + '">이 받는 곳 ' + g.rows.length + '건 한 박스로 패킹</button></div>'; }).join('') +
+    '<div class="card"><div class="row2">' + (gs.length > 1 ? '<button class="main" data-act="packall">모두 받는 곳별로 패킹 (' + gs.length + '박스)</button>' : '') +
+    '<button data-act="packclear">패킹 목록 비우기</button></div></div>';
+}
+function renderShips() {
+  const el = $('ships');
+  if (!SHIP.length) { el.innerHTML = ''; return; }
+  const d0 = SHIP[0], s0 = d0.shipment || {};
+  el.innerHTML = '<div class="sec ship">출고할 건 ' + SHIP.length + '건 · 실물 확인 뒤 완료</div>' +
+    '<div class="card"><div class="no">방금 찍은 건 · ' + esc(s0.packingNo) + '</div><h2>' + esc(d0.recipient || '-') + '</h2>' + freightBig(s0) +
+      '<dl class="kv">' + kv('배송', d0.shipMethod) + kv('주문자', d0.orderer) + kv('배송지', d0.address) + '</dl>' +
+      (d0.requestNote ? '<div class="band info">요청사항: ' + esc(d0.requestNote) + '</div>' : '') +
+      '<div class="row2"><button class="okb" data-ship="0">이 건 출고 완료</button><button data-act="say">🔊 다시 듣기</button></div></div>' +
+    (SHIP.length > 1 ? '<ul class="lines" style="padding:0 12px">' + SHIP.slice(1).map((d, i) => { const s = d.shipment || {};
+      return '<li><div><b>' + esc(d.recipient || '-') + '</b> · ' + esc(FR_SAY[s.freight] || s.freight || '운임 미정') + '<div class="lc">' + esc(s.packingNo) + ' · ' + esc(d.shipMethod || '') + '</div></div>' +
+        '<div class="row2"><button class="okb sm" data-ship="' + (i + 1) + '">완료</button><button class="sm" data-sdel="' + (i + 1) + '">×</button></div></li>'; }).join('') + '</ul>' : '') +
+    '<div class="card"><div class="row2">' + (SHIP.length > 1 ? '<button class="okb" data-act="shipall">' + SHIP.length + '건 모두 출고 완료</button>' : '') +
+    '<button data-act="shipclear">출고 목록 비우기</button></div></div>';
+}
+function renderAll() { renderCard(); renderPacks(); renderShips(); }
+// 방금 찍은 건의 업무를 색 띠로. 섞어 찍으면 방금 찍은 업무의 목록이 위로 옴
+function stageBand(stage, sub) {
+  const el = $('stage'), cls = {pick: 'pick', pack: 'pack', ship: 'ship'}[stage] || 'bad'; lastStage = stage;
+  el.className = cls; el.innerHTML = esc({pick: '피킹', pack: '패킹', ship: '출고'}[stage] || STAGE[stage] || stage) + '<small>' + esc(sub || '') + '</small>';
+  $('card').style.order = 0; $('packs').style.order = stage === 'pack' ? 1 : 2; $('ships').style.order = stage === 'ship' ? 1 : 2;
+}
+function bandOff() { if (!CUR && !PACK.length && !SHIP.length) $('stage').className = 'hidden'; else if (lastStage === 'pack' && !PACK.length && SHIP.length) stageBand('ship', SHIP.length + '건 · 실물 확인 뒤 "출고 완료"'); else if (lastStage === 'ship' && !SHIP.length && PACK.length) stageBand('pack', PACK.length + '건 · 아래에서 패킹'); else if (lastStage === 'pack' && !PACK.length || lastStage === 'ship' && !SHIP.length) $('stage').className = 'hidden'; }
+
+/* QR 처리 */
+let lastErr = false, working = false;
+const SEEN = new Map();   // 방금 읽은 QR과 마지막으로 보인 때. 계속 비추는 동안(치운 뒤 3초까지)은 다시 처리하지 않음 — 두 장이 번갈아 보여도 한 번씩만 (12/25)
+function pickNo(text) {
+  text = String(text || '').trim();
+  try {
+    const u = new URL(text);
+    if (u.hostname !== 'script.google.com') return '';
+    const v = (u.searchParams.get('qr') || '').trim();
+    return NO_OK.test(v) ? v : '';
+  } catch (_) {}
+  return NO_OK.test(text) ? text : '';
+}
+// 번호로 찾기 (12/20): 오늘 날짜 앞부분을 미리 넣어 두고 끝 번호만 고치게
+function findOpen() {
+  const box = $('find'); box.classList.toggle('hidden');
+  if (box.classList.contains('hidden')) return;
+  const t = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, '');
+  const i = $('fno'); if (!i.value) i.value = 'KR-' + t + '-'; i.focus(); i.setSelectionRange(i.value.length, i.value.length);
+}
+function findGo() {
+  const v = $('fno').value.trim().toUpperCase(); if (!v) return;
+  SEEN.clear(); found(v); $('fno').value = ''; $('find').classList.add('hidden');
+}
+/* 배송라벨 QR (12/22): F:피킹넘버 → 처리는 하지 않고 운임만 알려 줌. 카메라는 그대로 켜 두어 다음 박스를 바로 찍음 */
+let FR = null;
+const FR_ST = {pre: ['pre', '선불'], post: ['post', '착불'], wait: ['none', '운임 미정'], check: ['none', '운임 미정'], shipped: ['bad', '이미 출고됨'], canceled: ['bad', '취소된 주문'], none: ['bad', '없는 번호']};
+function freightNo(text) { const m = /^F:(.+)$/i.exec(String(text || '').trim()); return m && NO_OK.test(m[1]) ? m[1].toUpperCase() : ''; }
+function renderFreight() {
+  const el = $('freight'), f = FR;
+  if (!f) { el.innerHTML = ''; return; }
+  const x = FR_ST[f.state];
+  el.innerHTML = '<div class="card"><div class="no">배송라벨 · ' + esc(f.pickingNo) + '</div><h2>' + esc(f.recipient || '-') + '</h2><div class="big ' + (x[0] === 'bad' ? 'none' : x[0]) + '">' + esc(x[1]) + '</div>' +
+    (f.note && x[0] !== 'bad' ? '<div class="no">' + esc(f.note) + '</div>' : '') +
+    '<div class="row2"><button data-act="frsay">🔊 다시 듣기</button>' + (f.state === 'none' ? '' : '<button data-act="frgo">처리 현황 보기</button>') + '</div></div>';
+}
+async function freight(no) {
+  if (!AUTH) { beep('bad'); say('작업 화면에서 로그인한 뒤 QR 스캔 버튼을 누르세요.', true); return; }
+  if (working) return;
+  working = true; say(no + ' 운임 확인 중…');
+  try {
+    const f = FR = await rpc('app_freight_qr', {p_picking_no: no}), bad = FR_ST[f.state][0] === 'bad';
+    if (canSound()) { const n = tone(bad ? 'bad' : FR_ST[f.state][0] === 'none' ? 'low' : CFG.shipBeep || DEF_BEEP.ship); setTimeout(() => speak(f.say), Math.min(n * 1000, 250)); }
+    else { if (navigator.vibrate) navigator.vibrate(bad ? [90, 60, 90] : 50); tellApp({type: 'scan-sound', stage: 'freight', no: f.pickingNo}); }
+    CUR = null; renderCard(); renderFreight(); $('panel').scrollTop = 0;
+    $('stage').className = bad ? 'bad' : 'ship'; $('stage').innerHTML = '운임 확인<small>다음 박스의 배송라벨을 비추세요</small>';
+    say(f.say, bad);
+  } catch (err) { lastErr = true; beep('bad'); say(/app_freight_qr/.test(err.message) ? '이 앱에는 아직 배송라벨 운임 확인 기능이 없습니다.' : err.message, true); }
+  finally { working = false; }
+}
+async function found(text) {
+  if (asking) return;   // 확인창이 떠 있는 동안은 읽지 않음
+  const now = Date.now();
+  const was = SEEN.get(text);
+  if (was && now - was.at < 3000) { if (!was.err) was.at = now; return; }   // 같은 QR을 계속 비추는 중 (치울 때까지 다시 읽지 않음. 오류였으면 3초 뒤 다시)
+  SEEN.forEach((s, k) => { if (!SQ || now - s.at >= 3000) SEEN.delete(k); });
+  const me = {at: now, err: false}; SEEN.set(text, me); lastErr = false;
+  try { await handle(text); } finally { me.err = lastErr; }
+}
+async function handle(text) {
+  const fno = freightNo(text);
+  if (fno) {
+    $('frame').classList.add('hit'); setTimeout(() => $('frame').classList.remove('hit'), 400);
+    await freight(fno); return;
+  }
+  const no = pickNo(text);
+  if (!no) { beep('bad'); say('주문서 QR이 아닙니다.', true); return; }
+  $('frame').classList.add('hit'); setTimeout(() => $('frame').classList.remove('hit'), 400);
+  if (navigator.vibrate) navigator.vibrate(25);   // 읽었음을 바로 알림 (단계 소리는 확인 뒤)
+  if (!AUTH) {   // 출입증 없음: 웹앱으로
+    if (!ret) { say('작업 화면에서 로그인한 뒤 QR 스캔 버튼을 누르세요.', true); return; }
+    if (PO && toApp({type: 'scan-open', no: no})) return;   // 겹쳐 띄운 채 로그인이 풀림 → 앱이 이어받음
+    beep('pick'); stop(); location.replace(appLink('&qr=' + encodeURIComponent(no) + '&src=scan')); return;
+  }
+  if (CUR && CUR.pickingNo === no) return;
+  if (PACK.some(d => d.pickingNo === no)) { beep('bad'); say(no + ' 은(는) 이미 패킹 목록에 있습니다.', true); return; }
+  if (working) return;
+  if (FR) { FR = null; renderFreight(); bandOff(); }
+  working = true; say(no + ' 확인 중…');
+  if (!lastStage || lastStage === 'pick') tellApp({type: 'scan-hint', no: no});   // 피킹이면 바로 열 수 있게 작업 화면이 미리 받아 둠
+  try {
+    const d = await rpc('app_qr', {p_picking_no: no});
+    rpc('app_scan_log', {p_picking_no: d.pickingNo, p_stage: d.stage, p_mode: 'single'}).catch(() => {});
+    if (d.stage === 'ship' && SHIP.some(x => x.shipment.packingNo === d.shipment.packingNo)) {
+      beep('bad'); say(d.shipment.packingNo + ' (' + d.recipient + ') 은(는) 이미 출고 목록에 있습니다.', true); return;
+    }
+    if (d.stage === 'pick' && d.hold) {   // 보류 (12/20): 피킹 화면으로 가지 않고 알림
+      CUR = null; announce(Object.assign({}, d, {stage: 'hold'})); stageBand('hold', d.hold.reason + ' · 담당자 추가 확인 필요');
+      say(no + ' 은(는) 보류된 주문서입니다 (' + d.hold.reason + ((d.hold.items || []).length ? ' · 문제 부품 ' + d.hold.items.map(x => x.partNo).join(', ') : '') + (d.hold.note ? ': ' + d.hold.note : '') + '). 담당자 추가 확인 후 이어서 피킹합니다.', true); return;
+    }
+    const heard = announce(d);
+    if (d.stage === 'pack') {
+      if (PACK.length >= 100) { beep('bad'); say('패킹 목록은 100건까지입니다. 먼저 패킹하세요.', true); return; }
+      PACK.push(d); CUR = null;
+      const g = packGroups().find(x => x.key === d.groupKey);
+      stageBand('pack', PACK.length + '건째 · 계속 찍거나 아래에서 패킹');
+      say('패킹 ' + PACK.length + '건째: ' + (d.recipient || '') + ' 묶음 ' + g.rows.length + '건' + (g.more.length ? ' · 같은 받는 곳 ' + g.more.length + '건 더 있음' : '') + ' · 다음 QR');
+    } else if (d.stage === 'ship') {
+      SHIP.unshift(d); CUR = null;
+      stageBand('ship', SHIP.length + '건째 · 실물 확인 뒤 "출고 완료"');
+      say('출고 ' + SHIP.length + '건째: ' + (d.recipient || '') + ' · 실물 확인 뒤 "출고 완료"');
+    } else if (d.stage === 'pick') {
+      // 피킹: 사진과 현물을 대조하며 하나씩 체크하도록 작업 화면의 주문별 피킹 세부로 바로 이동
+      stageBand('pick', '피킹 화면을 여는 중…'); say(no + ' 피킹 화면을 여는 중…');
+      if (toApp({type: 'scan-open', no: no, stage: 'pick', left: d.waitItems, heard: heard >= 0}, Math.min(Math.max(heard, 0), 2))) return;
+      if (ret) { leaving = true; stop(); setTimeout(() => location.replace(openLink(no)), Math.min(Math.max(heard, 0), 2) * 1000); return; }   // 신호음이 끊기지 않게
+      CUR = d;
+    } else {
+      CUR = d; stageBand(d.stage, d.stage === 'none' ? '인쇄물을 확인하세요' : '처리할 것이 없습니다');
+      say(d.stage === 'pick' ? (d.myWait ? '집은 뒤 "내 몫 다 집음"을 누르세요.' : '내 담당 품목이 없습니다. 도울 때만 아래 버튼.') :
+        d.stage === 'none' ? no + ' 을(를) 찾지 못했습니다.' : STAGE[d.stage] + ' — 처리할 것이 없습니다.', BAD_SAY[d.stage] ? true : false);
+    }
+    renderAll();
+    $('panel').scrollTop = 0;
+  } catch (err) { lastErr = true; beep('bad'); say(err.message, true); }
+  finally { working = false; }
+}
+$('panel').addEventListener('click', async e => {
+  const o = e.target.closest('a[data-open]');
+  if (o && toApp({type: 'scan-open', no: o.dataset.open})) { e.preventDefault(); return; }
+  if (o) { leaving = true; stop(); say('작업 화면을 여는 중… (몇 초 걸립니다)'); }
+  const b = e.target.closest('button'); if (!b) return;
+  const ds = b.dataset;
+  if (ds.pdel) { const i = PACK.findIndex(d => d.pickingNo === ds.pdel); if (i >= 0) PACK.splice(i, 1); renderPacks(); bandOff(); return; }
+  if (ds.sdel) { SHIP.splice(Number(ds.sdel), 1); renderShips(); bandOff(); return; }
+  const act = ds.act;
+  if (act === 'frsay') { unlock(); speak(FR.say); return; }
+  if (act === 'frgo') { const n = FR.pickingNo; SEEN.clear(); found(n); return; }
+  if (act === 'say') { unlock(); speak(sayText(CFG.shipText, SHIP[0])); return; }
+  if (act === 'packclear') { PACK.length = 0; renderPacks(); bandOff(); say('패킹 목록을 비웠습니다.'); return; }
+  if (act === 'shipclear') { SHIP.length = 0; renderShips(); bandOff(); say('출고 목록을 비웠습니다.'); return; }
+  try {
+    if (act === 'mine' || act === 'all') {
+      const n = act === 'mine' ? CUR.myWait : CUR.waitItems;
+      if (act === 'all' && !await ask('다른 담당 몫까지 남은 ' + n + '줄을 모두 집은 것으로 할까요?\n실제로 집었는지 확인하세요.', '모두 집음')) return;
+      b.disabled = true;
+      const r = await rpc('app_pick_portion', {p_picking_no: CUR.pickingNo, p_all: act === 'all'});
+      CUR = r.qr; tone('ok'); tellApp({type: 'scan-changed'});
+      const skip = (r.skipped || []).filter(s => s.pickedBy).length;
+      say((r.changed || 0) + '줄 집음으로 저장' + (skip ? ' · ' + skip + '줄은 이미 다른 사람이 집음' : '') +
+        (CUR.stage === 'pack' ? ' · 이 주문 피킹 끝 (패킹 대기)' : CUR.waitItems ? ' · 다른 담당 몫 ' + CUR.waitItems + '줄 남음' : ''));
+      renderCard();
+    } else if (ds.pack != null || act === 'packall') {
+      const gs = packGroups(), use = act === 'packall' ? gs : [gs[Number(ds.pack)]];
+      const nos = [].concat(...use.map(g => g.rows.map(d => d.pickingNo)));
+      if (!await ask(use.length + '박스(' + nos.length + '건)를 패킹 완료로 할까요?\n' + use.map(g => (g.rows[0].recipient || '-') + ': ' + g.rows.length + '건').join('\n'), '패킹 완료')) return;
+      b.disabled = true;
+      const out = [];
+      for (const g of use) { const r = await rpc('app_pack_create', {p_picking_nos: g.rows.map(d => d.pickingNo)}); out.push(...r.created.map(x => x.packingNo)); }
+      for (let i = PACK.length - 1; i >= 0; i--) if (nos.includes(PACK[i].pickingNo)) PACK.splice(i, 1);
+      tone('ok'); say(nos.length + '건을 ' + out.length + '박스로 패킹했습니다. 다음 QR을 찍으세요.'); tellApp({type: 'scan-changed'}); renderPacks(); bandOff();
+    } else if (ds.ship != null || act === 'shipall') {
+      const use = act === 'shipall' ? SHIP.slice() : [SHIP[Number(ds.ship)]];
+      const pks = use.map(d => d.shipment.packingNo);
+      if (!await ask(pks.length + '건을 출고 완료로 할까요?\n' + use.map(d => (d.recipient || '-') + ' · ' + (FR_SAY[d.shipment.freight] || d.shipment.freight || '운임 미정')).join('\n'), '출고 완료')) return;
+      b.disabled = true;
+      await rpc('app_ship_close', {p_packing_nos: pks, p_close: true});
+      for (let i = SHIP.length - 1; i >= 0; i--) if (pks.includes(SHIP[i].shipment.packingNo)) SHIP.splice(i, 1);
+      tone('ok'); say(pks.length + '건 출고 완료했습니다.'); tellApp({type: 'scan-changed'}); renderShips(); bandOff();
+    }
+  } catch (err) { b.disabled = false; beep('bad'); say(err.message, true); }
+});
+
+/* 카메라 */
+/* 12/24: 휴대폰에서 QR을 못 읽던 것. 가까이 대면 초점이 안 맞고, 떼면 칸이 너무 작아 못 읽었음
+   → 카메라를 더 선명하게 받고, 떼고 비춰도 되게 확대, 가운데를 크기 바꿔 가며 읽음. 휴대폰 기본 읽기가 실패하면 다른 방식으로도 읽음. 그래도 안 되면 사진으로 */
+const VER = '1227-2';
+/* 브라우저가 옛 스캐너를 10분까지 보관해 고친 것이 안 보이는 일이 있어(12/24), 열 때 새 판이 있으면 한 번만 다시 엶 */
+fetch(location.pathname, {cache: 'no-cache'}).then(r => r.ok ? r.text() : '').then(h => {
+  const n = (/const VER = '([\w-]+)'/.exec(h) || [])[1];
+  if (n && n !== VER && sessionStorage.getItem('scanVer') !== n && !CUR && !PACK.length && !SHIP.length) { sessionStorage.setItem('scanVer', n); fetch(location.href, {cache: 'reload'}).then(() => location.reload()); }
+}).catch(() => {});
+const FF = /Firefox/.test(navigator.userAgent);   // 파이어폭스는 카메라를 사람이 고르고 라벨도 잘 읽음 → 렌즈를 저절로 바꾸지 않음 (12/24)
+let stream = null, raf = 0, last = 0, busy = false, det = null, detBad = 0, turn = 0, t0 = 0, camId = localStorage.getItem(LK ? 'scanLens' : 'scanCam') || '', cams = [], camAt = 0, tried = 1;
+const badCams = new Set();
+/* 카메라 고정 (12/27): 뒤쪽 카메라 하나만 씀. 처음 한 번 초점을 맞출 수 있는 주 카메라를 고르고, 그 뒤로는 사람이 "카메라" 단추를 누를 때만 바뀜.
+   전에는 읽은 뒤 다음 QR을 기다리는 동안에도 4초가 지났으면 렌즈를 저절로 바꿔서, 못 읽는 렌즈로 넘어가곤 했음 */
+let pick = null, byHand = false, wantZoom = localStorage.getItem('scanZoom') === '1' ? 1 : 2, torchOn = false;   // 2배: 라벨 QR(11.5mm)을 초점이 맞는 거리(15cm쯤)에서도 크게 받음
+const canZoom = cap => !!(cap.zoom && cap.zoom.max >= 2 && cap.zoom.min <= 1);
+const hasFocus = cap => !cap.focusMode || cap.focusMode.includes('continuous');   // 알려 주지 않는 휴대폰은 되는 것으로 봄
+function tune(tr, cap, more) {   // 초점·확대·손전등은 한꺼번에 걸어야 서로 풀리지 않음
+  const o = {}; if ((cap.focusMode || []).includes('continuous')) o.focusMode = 'continuous';
+  if (canZoom(cap)) o.zoom = wantZoom; if (cap.torch && torchOn) o.torch = true; Object.assign(o, more);
+  return Object.keys(o).length ? tr.applyConstraints({advanced: [o]}).catch(() => {}) : Promise.resolve();
+}
+function camBtns(tr, cap) {
+  const i = cams.findIndex(c => c.deviceId === tr.getSettings().deviceId);
+  $('lens').classList.toggle('hidden', cams.length < 2); $('lens').textContent = '카메라 ' + (i + 1) + '/' + cams.length;
+  $('zm').classList.toggle('hidden', !canZoom(cap)); $('zm').textContent = wantZoom + '배'; $('zm').setAttribute('aria-label', '지금 ' + wantZoom + '배. 누르면 ' + (3 - wantZoom) + '배');
+}
+// 처음 고르기: 번호가 앞인 카메라(주 카메라)부터 보고, 초점을 맞출 수 있는 첫 번째 것. 하나도 없으면 맨 앞 것. 돌려주는 값 = 바꿔 켤 카메라
+function pickMain(tr, cap) {
+  if (FF || camId && !pick || cams.length < 2) return '';   // 파이어폭스는 켤 때 사람이 고른 카메라 그대로
+  const now = tr.getSettings().deviceId, i = cams.findIndex(c => c.deviceId === now); pick = pick || {seen: new Set(), good: ''};
+  if (pick.done || i < 0) return '';
+  pick.seen.add(now); if (hasFocus(cap)) pick.good = now;
+  const nx = cams.find((c, k) => !pick.seen.has(c.deviceId) && (!hasFocus(cap) || k < i));   // 초점이 되면 더 앞의 것만 확인
+  if (nx) return nx.deviceId; if (hasFocus(cap)) return '';
+  pick.done = true; const to = pick.good || cams[0].deviceId; return to === now ? '' : to;
+}
+function stop() { cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
+const CV = document.createElement('canvas'), CX = CV.getContext('2d', {willReadFrequently: true});
+// 그림의 (x, y, w, h)를 긴 변 size로 줄여 읽음
+function jsCut(src, x, y, w, h, size) {
+  if (!window.jsQR) return null;   // 보조 읽기 파일을 못 받았어도 기본 읽기와 안내는 계속
+  const sc = Math.min(2, size / Math.max(w, h));
+  CV.width = Math.round(w * sc); CV.height = Math.round(h * sc);
+  CX.drawImage(src, x, y, w, h, 0, 0, CV.width, CV.height); return jsNow();
+}
+const jsNow = () => window.jsQR(CX.getImageData(0, 0, CV.width, CV.height).data, CV.width, CV.height, {inversionAttempts: 'dontInvert'});
+// 그림의 가운데(짧은 변의 f배 정사각형, f=0이면 전체)
+function jsRead(src, W, H, f, size, ox, oy) {
+  const w = f ? Math.min(W, H) * f : W, h = f ? w : H, r = jsCut(src, (W - w) * (ox == null ? .5 : ox), (H - h) * (oy == null ? .5 : oy), w, h, size);
+  return r ? r.data : '';
+}
+/* 네모 안만 읽기 (12/25) */
+function boxFit() { const c = $('cam'); if (SQ) $('frame').style.width = Math.floor(Math.min(c.clientWidth, c.clientHeight) * .86) + 'px'; }
+if (window.ResizeObserver) new ResizeObserver(boxFit).observe($('cam')); window.addEventListener('resize', boxFit); boxFit();
+// 네모가 카메라 그림의 어디인지. 그림은 자리를 꽉 채우게 키워 가운데만 보임(object-fit: cover)
+function boxArea(v) {
+  const c = $('cam'), W = v.videoWidth, H = v.videoHeight, sc = Math.max(c.clientWidth / W, c.clientHeight / H), n = Math.min($('frame').offsetWidth / sc * 1.06, W, H);
+  return {x: (W - n) / 2, y: (H - n) / 2, n: n, ok: n > 20};
+}
+// 네모 안에 여러 장이면 가운데 가까운 것만. off = 네모 가운데에서 떨어진 정도(네모 한 변이 1)
+let MID = {t: '', at: 0, off: 1};
+function midOnly(t, off) {
+  const now = Date.now(); if (!t || t !== MID.t && now - MID.at < 1200 && off > MID.off * .8) return '';
+  MID = {t: t, at: now, off: off}; return t;
+}
+const offOf = (pts, n, f) => { const a = k => pts.reduce((s, p) => s + p[k], 0) / pts.length / n - .5; return Math.hypot(a('x'), a('y')) * (f || 1); };
+const VIEWS = [[.8, 480], [.5, 480], [.35, 600], [.8, 640], [.5, 760], [0, 960], [.35, 420]];
+const VIEWQ = [[1, 480], [.6, 480], [.42, 600], [1, 640], [.6, 760], [1, 960], [.42, 420]], DV = document.createElement('canvas');   // 네모의 몇 배를 어떤 크기로
+/* 크롬 기본 읽기(BarcodeDetector)는 기다리지 않고 옆에서 돌림 (12/24): 기다리면 그동안 보조 읽기가 멈춰 파이어폭스보다 훨씬 드물게 읽었음 */
+let detRun = false, detHit = '', detAt = 0, detOff = 0;
+function detSide(v) {
+  if (!det || detRun) return; const my = stream; let src = v;
+  if (SQ) {
+    const b = boxArea(v); if (!b.ok) return;
+    DV.width = DV.height = Math.round(b.n); DV.getContext('2d').drawImage(v, b.x, b.y, b.n, b.n, 0, 0, DV.width, DV.height); src = DV;
+  }
+  detRun = true;
+  Promise.race([det.detect(src), new Promise((_, no) => setTimeout(() => no(new Error('늦음')), 1500))])
+    .then(r => {
+      if (my !== stream) return; r = r.filter(x => x.rawValue); let t = r.length ? r[0].rawValue : '';
+      if (SQ && t) { const q = r.map(x => ({t: x.rawValue, off: offOf((x.cornerPoints || []).length ? x.cornerPoints : [{x: DV.width / 2, y: DV.width / 2}], DV.width)})).sort((a, b) => a.off - b.off)[0]; t = q.t; detOff = q.off; }
+      if (LK) detBad = 0; if (t) { detHit = t; detAt = Date.now(); }
+    })
+    .catch(() => { if (LK && my !== stream) return; if (++detBad >= 3) { const d = det; det = null; if (LK) setTimeout(() => { detBad = 0; det = det || d; }, 5000); } })
+    .finally(() => { detRun = false; });   // 12/27: 오래 켜 두면 세 번 늦은 뒤로 기본 읽기가 계속 꺼져 있었음 → 5초 뒤 다시 켬
+}
+async function read(v) {
+  detSide(v);
+  let best = null;
+  if (detHit) { const t = detHit; detHit = ''; if (Date.now() - detAt < 500) { if (!SQ) return t; best = {t: t, off: detOff}; if (detOff < .15) return midOnly(t, detOff); } }
+  if (SQ) {
+    const b = boxArea(v), p = VIEWQ[(read.k = (read.k || 0) + 1) % VIEWQ.length], w = b.n * p[0]; if (!b.ok) return '';
+    let r = jsCut(v, b.x + (b.n - w) / 2, b.y + (b.n - w) / 2, w, w, p[1]);
+    for (let i = 0; r && i < 3; i++) {   // 보조 읽기는 한 장만 돌려주므로, 가장자리 것이면 가리고 가운데 것이 있는지 다시 봄 (아이폰은 이 읽기만 씀)
+      const l = r.location, q = [l.topLeftCorner, l.topRightCorner, l.bottomRightCorner, l.bottomLeftCorner], off = offOf(q, CV.width, p[0]);
+      if (r.data && (!best || off < best.off)) best = {t: r.data, off: off}; if (off < .15) break;
+      CX.fillStyle = '#888'; CX.beginPath(); q.forEach((o, k) => k ? CX.lineTo(o.x, o.y) : CX.moveTo(o.x, o.y)); CX.fill(); r = jsNow();
+    }
+    return best ? midOnly(best.t, best.off) : '';
+  }
+  const p = VIEWS[(read.k = (read.k || 0) + 1) % VIEWS.length];
+  return jsRead(v, v.videoWidth, v.videoHeight, p[0], p[1]);
+}
+async function start(auto, again) {   // auto: 렌즈를 저절로 바꾸는 중 (기다린 시간은 이어서 셈)
+  auto = auto === true;
+  $('retry').classList.add('hidden'); if (!auto) helpOff();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { say('이 브라우저는 카메라를 쓸 수 없습니다. "사진으로 읽기"를 누르세요.', true); $('help').classList.remove('hidden'); return; }
+  if ('BarcodeDetector' in window && !det && detBad < 3) {
+    try { if ((await BarcodeDetector.getSupportedFormats()).includes('qr_code')) det = new BarcodeDetector({formats: ['qr_code']}); } catch (_) {}
+  }
+  let got;
+  try {
+    const size = {width: {ideal: 1920}, height: {ideal: 1080}};
+    got = await navigator.mediaDevices.getUserMedia({audio: false, video: Object.assign(camId ? {deviceId: {exact: camId}} : {facingMode: {ideal: 'environment'}}, size)});
+  } catch (err) {
+    const gone = err && /Overconstrained|NotFound/.test(err.name);
+    if (LK && camId && !gone && err && err.name !== 'NotAllowedError' && !again) { await new Promise(r => setTimeout(r, 500)); return stream ? undefined : start(auto, true); }   // 다른 앱이 막 쓰던 중일 수 있음: 다른 렌즈로 넘어가지 않고 같은 것으로 한 번 더
+    if (LK && camId && (gone || byHand || pick)) { badCams.add(camId); if (localStorage.getItem('scanLens') === camId) localStorage.removeItem('scanLens'); camId = byHand && !gone && localStorage.getItem('scanLens') || ''; byHand = false; return start(auto); }
+    if (!LK && camId) { badCams.add(camId); camId = ''; localStorage.removeItem('scanCam'); return start(auto); }   // 안 켜지는 렌즈는 이번에는 빼고 다시
+    say(err && err.name === 'NotAllowedError' ? '카메라 권한이 막혀 있습니다. 주소창 왼쪽 자물쇠 → 카메라 → 허용으로 바꾼 뒤 "카메라 다시 켜기"를 누르세요.'
+      : '카메라를 켜지 못했습니다: ' + (err && err.message || err), true);
+    $('retry').classList.remove('hidden'); $('help').classList.remove('hidden'); return;
+  }
+  stop(); stream = got;   // 두 번 켜졌으면 앞의 것은 끔
+  const v = $('v'); v.srcObject = stream; v.play().catch(() => {});
+  const tr = stream.getVideoTracks()[0]; let cap = {}; try { cap = tr.getCapabilities ? tr.getCapabilities() : {}; } catch (_) {}
+  $('torch').classList.toggle('hidden', !cap.torch); if (LK) torchOn = false;
+  focusOn(tr, cap); camAt = Date.now(); if (!auto) t0 = camAt;
+  await camList(); if (stream !== got) return;
+  if (LK) {
+    const nx = pickMain(tr, cap); if (nx) { camId = nx; stop(); return start(auto); }
+    camId = tr.getSettings().deviceId || ''; pick = null; if (camId && (!FF || byHand)) localStorage.setItem('scanLens', camId); camBtns(tr, cap);
+  }
+  if (!LK && !FF && !camId && cams.length > 1 && tr.getSettings().deviceId !== cams[0].deviceId) { camId = cams[0].deviceId; stop(); return start(auto); }   // 크롬이 광각 등 다른 렌즈를 잡으면 주 카메라(번호가 가장 앞)로
+  if (byHand) { byHand = false; say('이 카메라로 고정했습니다 (' + (cams.findIndex(c => c.deviceId === camId) + 1) + '/' + cams.length + '). ' + (hasFocus(cap) ? 'QR을 네모 안에 넣으세요.' : '초점을 못 맞추는 카메라라 작은 라벨은 못 읽을 수 있습니다.'), !hasFocus(cap)); }
+  else if (AUTH && !CUR && !PACK.length && !SHIP.length) say(SQ ? 'QR을 네모 안에 넣으세요. 네모 밖의 QR은 읽지 않습니다.' : 'QR을 네모 안에 비추세요. 작게 보여도 읽습니다.');
+  const tick = async now => {
+    if (stream !== got) return;
+    raf = requestAnimationFrame(tick);
+    if (busy || asking || now - last < 90 || v.readyState < 2 || !v.videoWidth) return;
+    last = now; busy = true;
+    try { const t = await read(v); if (t) { t0 = Date.now(); helpOff(); if (!SEEN.has(t)) camOk(tr); await found(t); t0 = Date.now(); } else waitLong(tr, cap); } catch (_) {}
+    busy = false;
+  };
+  raf = requestAnimationFrame(tick);
+}
+function focusOn(tr, cap) { if (LK) { tune(tr, cap); return; } if ((cap.focusMode || []).includes('continuous')) tr.applyConstraints({advanced: [{focusMode: 'continuous'}]}).catch(() => {}); }
+/* 크롬 렌즈 (12/24): 렌즈가 여러 개인 휴대폰에서 크롬은 초점이 고정된 광각 렌즈를 잡기도 함 → 큰 QR만 읽히고 작은 라벨은 못 읽음.
+   못 읽고 있으면 4초마다 다음 뒤쪽 렌즈로 한 바퀴만 바꿔 보고, 읽힌 렌즈를 기억함. 세 번 넘게 읽은 렌즈면 저절로 바꾸지 않음 */
+function waitLong(tr, cap) {
+  const s = Date.now() - t0;
+  if (!LK && !FF && cams.length > 1 && tried < cams.length + 1 && Date.now() - camAt > 4000 && Number(localStorage.getItem('scanCamN') || 0) < 3) {
+    const i = cams.findIndex(c => c.deviceId === tr.getSettings().deviceId); tried++;
+    camId = cams[(i + 1) % cams.length].deviceId; say('다른 렌즈로 바꿔 읽는 중… 그대로 비추고 계세요.'); stop(); start(true); return;
+  }
+  if (s > 8000 &&  !CUR && !PACK.length && !SHIP.length) {
+    $('help').classList.remove('hidden');
+    const now = tr.getSettings ? tr.getSettings() : {}, k = cams.findIndex(c => c.deviceId === now.deviceId);
+    $('hinfo').textContent = VER + ' · ' + (FF ? '파이어폭스' : '크롬') + ' · 작업 화면 ' + (PO ? '안에 띄움' : linked() ? '이어짐' : '끊김 ' + history.length) + ' · 렌즈 ' + (k + 1) + '/' + cams.length + ' [' + String(tr.label || '').slice(0, 26) + '] ' + $('v').videoWidth + '×' + $('v').videoHeight + ' · 읽기 ' + (det ? '기본' : detBad >= 3 ? '기본 안 됨' : '기본 없음') + (window.jsQR ? '+보조' : '+보조 없음') +
+      ' · 초점 ' + ((cap.focusMode || []).join('/') || '모름') + (LK ? ' · 확대 ' + (now.zoom || '없음') : '');
+  }
+}
+// 화면을 누르면 그 자리에 초점을 다시 맞춤 (되는 휴대폰만)
+$('v').addEventListener('click', e => {
+  const tr = stream && stream.getVideoTracks()[0]; let cap = {}; try { cap = tr.getCapabilities(); } catch (_) {}
+  if (!tr || !(cap.focusMode || []).includes('single-shot')) return;
+  const r = $('v').getBoundingClientRect(), o = {focusMode: 'single-shot'}; let x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  if (SQ) { const W = $('v').videoWidth, H = $('v').videoHeight, sc = Math.max(r.width / W, r.height / H); x = .5 + (x - .5) * r.width / sc / W; y = .5 + (y - .5) * r.height / sc / H; }   // 보이는 자리 → 카메라 그림의 자리
+  if (cap.pointsOfInterest) o.pointsOfInterest = [{x: x, y: y}];
+  if (LK) tune(tr, cap, o); else tr.applyConstraints({advanced: [o]}).catch(() => {}); say('초점을 다시 맞추는 중… 그대로 잠깐 멈추세요.');
+  setTimeout(() => { if (stream && stream.getVideoTracks()[0] === tr) focusOn(tr, cap); }, 2500);
+});
+function camOk(tr) {   // 읽힌 렌즈 기억
+  if (LK || FF) return; const id = tr.getSettings().deviceId, same = localStorage.getItem('scanCam') === id; if (!id) return;
+  localStorage.setItem('scanCam', id); localStorage.setItem('scanCamN', same ? Math.min(9, Number(localStorage.getItem('scanCamN') || 0) + 1) : 1); tried = 1;
+}
+function helpOff() { $('help').classList.add('hidden'); }
+async function camList() {   // 뒤쪽 카메라가 여러 개면 바꿔 볼 수 있게 (가까운 초점이 안 맞는 렌즈가 먼저 잡히는 휴대폰)
+  try { cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.deviceId && !badCams.has(d.deviceId) && !/front|user|전면|앞/i.test(d.label)); const no = d => Number((/(\d+)\s*,/.exec(d.label) || [0, 99])[1]); cams.sort((a, b) => no(a) - no(b)); } catch (_) { cams = []; }
+  $('hcam').classList.toggle('hidden', cams.length < 2);
+}
+function nextCam() {   // 사람이 바꿈: 바꾼 카메라를 기억하고 그대로 씀
+  if (!stream || cams.length < 2) return; const now = stream.getVideoTracks()[0].getSettings().deviceId, i = cams.findIndex(c => c.deviceId === now);
+  camId = cams[(i + 1) % cams.length].deviceId; byHand = true; $('lens').classList.add('hidden'); stop(); start();
+}
+$('lens').onclick = nextCam;
+$('zm').onclick = () => { const tr = stream && stream.getVideoTracks()[0]; if (!tr) return; let cap = {}; try { cap = tr.getCapabilities(); } catch (_) {} wantZoom = 3 - wantZoom; localStorage.setItem('scanZoom', wantZoom); tune(tr, cap); camBtns(tr, cap); };
+$('hcam').onclick = () => {
+  if (LK) { nextCam(); return; }
+  const now = stream && stream.getVideoTracks()[0].getSettings().deviceId, i = cams.findIndex(c => c.deviceId === now);
+  camId = cams[(i + 1) % cams.length].deviceId; tried = 99; localStorage.removeItem('scanCamN'); stop(); say('카메라를 바꿨습니다. QR을 다시 비추세요.'); start();
+};
+// 사진으로 읽기: 휴대폰 카메라 앱으로 찍어 초점이 맞은 큰 사진에서 읽음. 사진은 저장하거나 보내지 않음
+let picWait = false, picBusy = false;   // 카메라 앱에 다녀오는 동안·사진을 읽는 동안은 이 화면 카메라를 켜지 않음
+$('hpic').onclick = () => { stop(); picWait = true; $('pic').value = ''; $('pic').click(); };
+$('pic').addEventListener('cancel', () => { picWait = false; if (!stream) start(); });
+$('pic').addEventListener('change', async e => {
+  const f = e.target.files[0]; picWait = false; if (!f) { start(); return; }
+  picBusy = true; stop(); helpOff();
+  say('사진에서 QR을 찾는 중…'); const url = URL.createObjectURL(f), img = new Image(); let t = '';
+  try {
+    await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('사진을 열지 못했습니다.')); img.src = url; });
+    const W = img.naturalWidth, H = img.naturalHeight;
+    if (det) { try { const r = await Promise.race([det.detect(img), new Promise((_, no) => setTimeout(no, 3000))]); if (r.length) t = r[0].rawValue; } catch (_) {} }
+    const tries = [[0, 1000], [1, 900], [.6, 900], [.4, 800], [0, 1600]]; [0, .5, 1].forEach(y => [0, .5, 1].forEach(x => tries.push([.55, 900, x, y])));
+    for (const p of tries) { if (t) break; await new Promise(r => setTimeout(r, 0)); t = jsRead(img, W, H, p[0], p[1], p[2], p[3]); }
+    SEEN.clear();
+    if (t) await found(t); else say('사진에서도 QR을 찾지 못했습니다. QR만 크게 나오게 다시 찍거나 "번호로 찾기"를 누르세요.', true);
+  } catch (err) { say(err.message, true); }
+  finally { URL.revokeObjectURL(url); picBusy = false; }
+  if (!stream && !leaving) { const m = $('msg').textContent, b = $('msg').className; await start(); $('msg').textContent = m; $('msg').className = b; }   // 결과 문구는 남김
+});
+$('torch').onclick = async () => { try { torchOn = !torchOn; if (LK) { const tr = stream.getVideoTracks()[0]; await tune(tr, tr.getCapabilities(), {torch: torchOn}); return; } await stream.getVideoTracks()[0].applyConstraints({advanced: [{torch: torchOn}]}); } catch (_) {} };
+$('retry').onclick = start;
+$('fbtn').onclick = findOpen;
+$('fgo').onclick = findGo;
+$('fno').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) findGo(); });
+$('snd').onclick = unlock;
+$('back').onclick = e => { e.preventDefault(); if (toApp({type: 'scan-back'})) return; leaving = true; stop(); say('작업 화면을 여는 중… (몇 초 걸립니다)'); if (ret) location.replace(appLink('')); else history.back(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else if (picWait) setTimeout(() => { if (picWait) { picWait = false; if (!stream) start(); } }, 2500); else if (!stream && !leaving && !picBusy) start(); });
+
+if (AUTH) {
+  if (PO) { canSound(); setTimeout(() => { if (canSound()) { unlocked = true; $('snd').classList.add('hidden'); } }, 700); }   // 앱에서 버튼을 눌러 띄웠으니 바로 소리를 낼 수 있음
+  $('snd').classList.remove('hidden');
+  rpc('app_scan_cfg').then(c => { CFG = Object.assign({}, CFG_DEF, c); }).catch(err => say(err.message, true));
+} else say(ret ? '로그인이 필요합니다. "← 작업 화면으로"를 눌러 로그인한 뒤 QR 스캔을 누르세요.' : '작업 화면의 QR 스캔 버튼으로 들어와야 합니다.', true);
+start();
+</script>
+</body>
+</html>
