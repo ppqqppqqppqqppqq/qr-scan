@@ -95,6 +95,10 @@
   #ask { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.65); display: flex; align-items: center; justify-content: center; padding: 16px; }
   #ask > div { width: min(420px, 100%); max-height: 86vh; overflow: auto; background: #fff; color: #18181b; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
   #askm { white-space: pre-line; font-size: 18px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+  .frt { white-space: normal; word-break: keep-all; font-size: 16px; } .frt + .frt { margin-top: 14px; padding-top: 14px; border-top: 2px solid #e4e4e7; }   /* 운임 바뀜 안내 (12/31) */
+  .frt b { display: block; font-size: 20px; line-height: 1.35; } .frt b i { font-style: normal; color: #1d4ed8; } .frt b i.post { color: #dc2626; }
+  .frt .w span { white-space: nowrap; }
+  .frt .w { margin-top: 6px; font-size: 14px; font-weight: 600; color: #52525b; } .frt .d { margin-top: 8px; padding: 9px 12px; border-radius: 10px; background: #fef3c7; border: 2px solid #f59e0b; color: #78350f; }
   #ask .row2 button { height: 54px; font-size: 17px; } #askn { background: #e4e4e7; color: #18181b; }
   .hidden { display: none !important; }
   /* 못 읽을 때 (12/24) */
@@ -153,6 +157,17 @@ function ask(msg, yes) {
     const done = v => { asking = false; $('ask').classList.add('hidden'); $('asky').onclick = $('askn').onclick = null; res(v); };
     $('asky').onclick = () => done(true); $('askn').onclick = () => done(false);
   });
+}
+// 확인 버튼 하나만 있는 창. 운임이 함께 바뀐 건, 이미 출고해서 그대로인 건을 알림 (12/31)
+function tell(html) { $('askn').classList.add('hidden'); const p = ask('', '확인'); $('askm').innerHTML = html; return p.then(() => $('askn').classList.remove('hidden')); }
+function frTell(mv, sh) {
+  const L = f => FR_SAY[f] || f || '확인 필요', tag = f => '<i' + (f === '후불' ? ' class="post"' : '') + '>' + esc(L(f)) + '</i>',
+    who = a => '<div class="w">' + a.slice(0, 3).map(x => esc(x.who || '-') + ' · <span>' + esc(x.packingNo) + '</span>').join('<br>') + (a.length > 3 ? '<br>외 ' + (a.length - 3) + '건' : '') + '</div>';
+  let h = '';
+  new Set(mv.map(x => x.to)).forEach(to => { const a = mv.filter(x => x.to === to);
+    h += '<div class="frt"><b>' + a.length + '건의 운임이 ' + tag(to) + '로 바뀌었습니다</b>' + who(a) + '<div class="d">' + (to ? '박스에 운임을 적었으면 ' + esc(L(to)) + '로 고치세요.' : '패킹·출고에서 운임을 확인하세요.') + '</div></div>'; });
+  if (sh.length) h += '<div class="frt"><b>이미 출고한 ' + sh.length + '건은 ' + tag(sh[0].freight) + ' 그대로입니다</b>' + who(sh) + '<div class="d">박스가 아직 창고에 있으면 작업 화면의 "출고 완료"에서 마감 취소를 누르세요. ' + esc(L(sh[0].would)) + '로 바뀝니다.</div></div>';
+  if (!h) return Promise.resolve(); tone('bad'); return tell(h);
 }
 const NO_OK = /^[A-Za-z0-9][A-Za-z0-9_.\-]{2,79}$/;
 const IDLE_MS = 6 * 3600 * 1000;
@@ -532,10 +547,11 @@ $('panel').addEventListener('click', async e => {
       const nos = [].concat(...use.map(g => g.rows.map(d => d.pickingNo)));
       if (!await ask(use.length + '박스(' + nos.length + '건)를 패킹 완료로 할까요?\n' + use.map(g => (g.rows[0].recipient || '-') + ': ' + g.rows.length + '건').join('\n'), '패킹 완료')) return;
       b.disabled = true;
-      const out = [];
-      for (const g of use) { const r = await rpc('app_pack_create', {p_picking_nos: g.rows.map(d => d.pickingNo)}); out.push(...r.created.map(x => x.packingNo)); }
+      const out = [], mv = [], sh = [];
+      for (const g of use) { const r = await rpc('app_pack_create', {p_picking_nos: g.rows.map(d => d.pickingNo)}); out.push(...r.created.map(x => x.packingNo)); mv.push(...(r.freightMoved || [])); sh.push(...(r.freightShipped || [])); }
       for (let i = PACK.length - 1; i >= 0; i--) if (nos.includes(PACK[i].pickingNo)) PACK.splice(i, 1);
       tone('ok'); say(nos.length + '건을 ' + out.length + '박스로 패킹했습니다. 다음 QR을 찍으세요.'); tellApp({type: 'scan-changed'}); renderPacks(); bandOff();
+      await frTell(mv.filter(x => !out.includes(x.packingNo)), sh);   // 방금 같이 싼 것끼리 바뀐 것은 알리지 않음
     } else if (ds.ship != null || act === 'shipall') {
       const use = act === 'shipall' ? SHIP.slice() : [SHIP[Number(ds.ship)]];
       const pks = use.map(d => d.shipment.packingNo);
@@ -551,7 +567,7 @@ $('panel').addEventListener('click', async e => {
 /* 카메라 */
 /* 12/24: 휴대폰에서 QR을 못 읽던 것. 가까이 대면 초점이 안 맞고, 떼면 칸이 너무 작아 못 읽었음
    → 카메라를 더 선명하게 받고, 떼고 비춰도 되게 확대, 가운데를 크기 바꿔 가며 읽음. 휴대폰 기본 읽기가 실패하면 다른 방식으로도 읽음. 그래도 안 되면 사진으로 */
-const VER = '1227-2';
+const VER = '1231-1';
 /* 브라우저가 옛 스캐너를 10분까지 보관해 고친 것이 안 보이는 일이 있어(12/24), 열 때 새 판이 있으면 한 번만 다시 엶 */
 fetch(location.pathname, {cache: 'no-cache'}).then(r => r.ok ? r.text() : '').then(h => {
   const n = (/const VER = '([\w-]+)'/.exec(h) || [])[1];
