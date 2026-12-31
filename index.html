@@ -166,7 +166,7 @@ function frTell(mv, sh) {
   let h = '';
   new Set(mv.map(x => x.to)).forEach(to => { const a = mv.filter(x => x.to === to);
     h += '<div class="frt"><b>' + a.length + '건의 운임이 ' + tag(to) + '로 바뀌었습니다</b>' + who(a) + '<div class="d">' + (to ? '박스에 운임을 적었으면 ' + esc(L(to)) + '로 고치세요.' : '패킹·출고에서 운임을 확인하세요.') + '</div></div>'; });
-  if (sh.length) h += '<div class="frt"><b>이미 출고한 ' + sh.length + '건은 ' + tag(sh[0].freight) + ' 그대로입니다</b>' + who(sh) + '<div class="d">박스가 아직 창고에 있으면 작업 화면의 "출고 완료"에서 마감 취소를 누르세요. ' + esc(L(sh[0].would)) + '로 바뀝니다.</div></div>';
+  if (sh.length) h += '<div class="frt"><b>이미 출고한 ' + sh.length + '건은 ' + tag(sh[0].freight) + ' 그대로입니다</b>' + who(sh) + '<div class="d">박스가 아직 창고에 있으면 오늘 안에 작업 화면의 "출고 완료"에서 마감 취소를 누르세요. ' + esc(L(sh[0].would)) + '로 바뀝니다.</div></div>';
   if (!h) return Promise.resolve(); tone('bad'); return tell(h);
 }
 const NO_OK = /^[A-Za-z0-9][A-Za-z0-9_.\-]{2,79}$/;
@@ -567,7 +567,7 @@ $('panel').addEventListener('click', async e => {
 /* 카메라 */
 /* 12/24: 휴대폰에서 QR을 못 읽던 것. 가까이 대면 초점이 안 맞고, 떼면 칸이 너무 작아 못 읽었음
    → 카메라를 더 선명하게 받고, 떼고 비춰도 되게 확대, 가운데를 크기 바꿔 가며 읽음. 휴대폰 기본 읽기가 실패하면 다른 방식으로도 읽음. 그래도 안 되면 사진으로 */
-const VER = '1231-1';
+const VER = '0101-1';
 /* 브라우저가 옛 스캐너를 10분까지 보관해 고친 것이 안 보이는 일이 있어(12/24), 열 때 새 판이 있으면 한 번만 다시 엶 */
 fetch(location.pathname, {cache: 'no-cache'}).then(r => r.ok ? r.text() : '').then(h => {
   const n = (/const VER = '([\w-]+)'/.exec(h) || [])[1];
